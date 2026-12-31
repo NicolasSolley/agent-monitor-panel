@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Shape=System.Windows.Shapes.Path;
 
@@ -19,6 +20,7 @@ partial class PanelWindow {
     Grid PanelBody(){
         fullPanel=ResizeFrame();
         tabArrow=Symbol("M0,0 L6,6 12,0",Muted,2.1);
+        tabArrow.IsVisibleChanged+=(s,e)=>UpdateTabPulse();
         expandButton=PanelButton(tabArrow,"Expand panel",()=>ToggleBar(false));
         paintedStatus=null;
         UpdateTabArrow();
@@ -61,6 +63,24 @@ partial class PanelWindow {
         System.Windows.Automation.AutomationProperties.SetItemStatus(expandButton,label);
         paintedStatus=panelFold.Status;
     }
+    void UpdateTabPulse(){
+        // Keep the arrow legible throughout the pulse. Do not restart its
+        // animation clock when polling or receiving another background event.
+        bool pulse=tabArrow.IsVisible && panelFold.NeedsAttention &&
+            WindowState!=WindowState.Minimized && SystemParameters.ClientAreaAnimation &&
+            !SystemParameters.HighContrast;
+        if(pulse==tabArrow.HasAnimatedProperties)return;
+        if(!pulse){
+            tabArrow.BeginAnimation(UIElement.OpacityProperty,null);
+            return;
+        }
+        var fade=new DoubleAnimation(1,.34,TimeSpan.FromMilliseconds(750)){
+            AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,
+            EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}
+        };
+        Timeline.SetDesiredFrameRate(fade,20);
+        tabArrow.BeginAnimation(UIElement.OpacityProperty,fade);
+    }
     void MovePanel(){
         movingPanel=true;
         try{
@@ -96,7 +116,10 @@ partial class PanelWindow {
     void ShowTab(bool collapse){
         // A session can disappear without opening the panel. Keep the arrow
         // current even when there is no window transition.
-        if(collapse)UpdateTabArrow();
+        if(collapse){
+            UpdateTabArrow();
+            UpdateTabPulse();
+        }
         if(collapse==isMini || swappingBar)return;
         var area=PanelWorkArea();
         var before=new Rect(Left,Top,ActualWidth,ActualHeight);
