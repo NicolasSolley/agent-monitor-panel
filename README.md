@@ -2,7 +2,7 @@
 
 Keep a small Windows panel above your other apps while Claude Code or Codex works. See which sessions need your attention, click a row to return to the agent, and leave the main app minimized in between.
 
-![Two example layouts showing Claude Code activity and a combined view of Claude and Codex requests](docs/preview.png)
+![Settings beside Agent Monitor with a pending question and two other sessions](docs/preview.png)
 
 *Sample data. The gear opens settings for the panel.*
 
@@ -21,26 +21,41 @@ The panel follows local coding sessions. Ordinary Claude and ChatGPT conversatio
 
 | Widget | What it shows |
 | --- | --- |
-| Sessions | Current activity, outstanding requests and optionally finished turns. |
+| Sessions | Current activity and optionally finished turns. A session awaiting input moves to Waiting on you until the request clears. |
 | Waiting on you | Approvals, questions, plan reviews, requests for input and errors. Completed replies stay out of this list. |
 | Status counts | Session counts for Working, Needs you and Done. A session running two background tasks counts as one working session. |
-| Usage limits | Available local quota snapshots and reset times. With no percentages, the latest token sample appears here unless Token usage is already enabled. |
+| Usage limits | One gauge per reported limit. Blue means below 50% used, yellow means 50% through 89%, and red means 90% or higher. Each gauge has a reset countdown underneath. |
 | Usage history | Available local percentage history or recent Claude output token samples. |
 | Token usage | The most recent reported input, including cache, and output counts. |
-| Recent activity | Up to five status changes observed while the panel is open. |
+| Recent activity | Up to five recent status changes. Requests are omitted here when either session widget is present. |
 
 **Working** can continue after Claude finishes a reply. The panel tracks background task IDs and completion notices separately. An unanswered request takes priority. **Done** means the latest turn finished with no known background tasks. The same conversation can continue, and the panel cannot verify that a whole project is complete.
 
 The panel checks local data about once a second. New log files may take several seconds to appear. It reads a bounded part of recent logs and tracks new events while open. On restart, it looks back up to 16 MiB per active Claude transcript for background task events. Missing events, older launches, interrupted logs and scheduled tasks can leave the displayed state incomplete. Use the original app to confirm a surprising result.
 
-Plan percentages require a valid local Agent Monitor snapshot or Codex rate-limit event. The panel never estimates remaining subscription usage from tokens. Samples have an age, and expired rate windows are dropped.
+## Plan limits
+
+In Claude Desktop, open the usage circle in the sidebar for a few seconds. The panel reads the five-hour and all-models weekly meters through Windows accessibility when Claude exposes them. You can then minimize Claude. The sidebar may expose just one meter. Reopen the usage circle to refresh both. The reader recognizes English labels with weekday and time resets.
+
+You can turn off **Read Claude Desktop usage** under **Settings → Agents**. The reader only observes the usage controls. It never clicks them, types, or signs in. Readings and reset times are cached in `panel-usage.json` under the current Windows user's AgentMonitor folder, scoped to the current Claude Desktop process. Reopen the usage circle after restarting Claude or switching accounts.
+
+The panel can also use a local Agent Monitor snapshot or Codex rate-limit event. Only reported, unexpired windows appear. For example, an account with just a weekly limit gets one weekly gauge. Countdowns show when a limit resets. Token counts appear separately and never determine plan percentages.
 
 ## Customize
 
 Drag the heading to move the panel. Click the pin to toggle always-on-top. Click a widget heading to fold or reopen it manually.
 
-- **Widgets** adds, removes and reorders sections. Reset layout keeps your agent selection.
-- **Display** controls width, theme, session style, row count, gauges, titles, current action, previews and sounds. Previews and sounds start off.
+Drag any edge or corner to resize. The panel starts at regular width and grows vertically when new sessions or widgets appear. It remembers your preferred size and uses a scrollbar when the content exceeds the available screen height. Double-click an edge or corner to restore the starting size without changing your widgets.
+
+Click the gear to open **Settings** beside the panel. It follows the panel and shares its pin. Changes apply immediately. Close Settings using the gear, **Done**, **×** or **Esc**. Hover over the panel title to see which agents are selected.
+
+The Classic layout shows status first. While a request is pending, **Waiting on you** appears at the top. If your layout includes Sessions without a permanent Waiting widget, the request still gets its own temporary section. Once requests clear, your saved widget order returns.
+
+- **Widgets → On your panel** lets you reorder sections. Drag anywhere on a row, or focus it and press Up or Down. The other rows move aside to show the new order. Press Esc to cancel a drag. Click **×** to remove a section and **+ Add** to bring it back.
+- **Widgets → When empty** can automatically collapse **Sessions** and **Waiting on you**. Turn on **Hide Waiting on you when empty** to hide that entire section until a request arrives. Turn it off to restore its previous collapse preference. Reset layout keeps your agent selection.
+- **Display** controls the theme, session style, row count, gauges, titles, current action, previews and sounds. Previews and sounds start off.
+- **Display → Limit gauges** offers **Detailed** or **Rings**. Detailed gives a single limit the full width, places two limits for one agent side by side, and gives each agent a column when watching both.
+- **Display → Accent color** starts with a neutral palette. Select a swatch or click the multicolor button to pick a custom color. The first swatch returns to neutral. Changes affect the controls and pin while preserving the provider, status and usage colors.
 - **Agents** filters the display. Changing this filter leaves any installed hooks connected.
 
 ## Optional hooks
@@ -78,7 +93,7 @@ Start-Process -FilePath "$env:LOCALAPPDATA\AgentMonitor\bin\agent-monitor.exe" -
 Start-Process -FilePath "$env:LOCALAPPDATA\AgentMonitor\bin\agent-monitor.exe" -ArgumentList '--disconnect','codex' -WindowStyle Hidden -Wait
 ```
 
-To remove just the panel, close it and remove the desktop shortcut and `ClaudePanel.exe` from `%LOCALAPPDATA%\AgentMonitor`. Its settings are `panel-settings.json` and `panel-position.txt`. The folder may contain data used by other Agent Monitor installations.
+To remove just the panel, close it and remove the desktop shortcut and `ClaudePanel.exe` from `%LOCALAPPDATA%\AgentMonitor`. Its settings and cached readings are `panel-settings.json`, `panel-position.txt` and `panel-usage.json`. The folder may contain data used by other Agent Monitor installations.
 
 ## License
 

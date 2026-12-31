@@ -10,26 +10,52 @@ using Obj=System.Collections.Generic.Dictionary<string,object>;
 
 internal class PanelOptions {
     public static readonly string[] Names={"Sessions","Waiting on you","Status counts","Usage limits","Usage history","Token usage","Recent activity"};
-    public static readonly string[] Hints={"Live status and session titles","Questions, approvals and errors","Working, needs you and done","Limit gauges or latest token counts","Limit history or recent token activity","Latest reported input and output","Last five status changes while open"};
+    public static readonly string[] Hints={"Live status and session titles","Questions, approvals and errors","Working, needs you and done","Percent used and reset times","Limit history or recent token activity","Latest reported input and output","Last five status changes while open"};
     public int Agent=0, Theme=0, Width=1, Style=0, Rows=1, Limits=1;
+    public bool DesktopMeters=true;
+    // Zero keeps the original width or lets the panel follow its content height.
+    public int CustomWidth, CustomHeight;
+    public bool HideEmptyWaiting=false;
+    public string AccentColor="";
+    public bool CustomAccent=false;
+    public static readonly string[] AccentValues={"","#2463CB","#7446C9","#087C65","#A66808","#BA365F"};
+    static readonly string[] OldAccents={"","#65AAFF","#A68AFF","#50C9A7","#E8B64B","#F47FA0"};
     public bool OnTop=true, Titles=true, Details=true, Finished=true, Preview=false, Sounds=false;
-    public List<int> Order=new List<int>{0}, Folded=new List<int>();
-    public string Heading { get {return Agent==0?"Claude Code":Agent==1?"Codex":"Agent Monitor";} }
-    public int Pixels { get {return new[]{294,326,420}[Width];} }
+    public List<int> Order=new List<int>{0}, Folded=new List<int>(), AutoCollapse=new List<int>{1};
+    public string Heading { get {return "Agent Monitor";} }
+    public int Pixels { get {return CustomWidth>0?CustomWidth:Width==2?420:326;} }
     public int Cap { get {return new[]{3,6,12,999}[Rows];} }
     public bool Has(int n){return Order.Contains(n);}
-    public string LimitFallback(Account account){
-        var t=account.tokens;
-        if(t==null||Has(5)||account.limits.Count>0)return "";
-        return String.Format("Last response\n{0:N0} input incl. cache  ·  {1:N0} output tokens",t.input,t.output);
+    public bool MoveWidget(int widget,int toIndex){
+        int from=Order.IndexOf(widget);
+        if(from<0 || toIndex<0 || toIndex>=Order.Count || from==toIndex)return false;
+        Order.RemoveAt(from);
+        Order.Insert(toIndex,widget);
+        return true;
+    }
+    public static bool CanAutoCollapse(int n){return n==0||n==1;}
+    public bool Automatic(int n){
+        return CanAutoCollapse(n)&&(AutoCollapse.Contains(n)||(n==1&&(HideEmptyWaiting||!Has(1))));
     }
     static int Range(int n,int max){return n>=0&&n<=max?n:0;}
     void Check() {
-        Agent=Range(Agent,2);Theme=Range(Theme,1);Width=Range(Width,2);
-        Rows=Range(Rows,3);Style=Range(Style,2);Limits=Range(Limits,2);
+        AccentColor=Regex.IsMatch(AccentColor??"", @"\A#[0-9a-fA-F]{6}\z")?AccentColor.ToUpperInvariant():"";
+        int preset=Array.IndexOf(OldAccents,AccentColor);
+        if(!CustomAccent && preset>0)AccentColor=AccentValues[preset];
+        if(AccentColor=="")CustomAccent=false;
+        Agent=Range(Agent,2);Theme=Range(Theme,1);
+        // Keep saved Regular (1) and Wide (2) values. Map legacy Narrow (0) to Regular.
+        Width=Width==2?2:1;
+        if(CustomWidth<0)CustomWidth=0;
+        if(CustomHeight<0)CustomHeight=0;
+        Rows=Range(Rows,3);Style=Range(Style,2);
+        Limits=Limits==2?2:1; // Old Bars preferences now use adaptive Detailed gauges.
         Order=(Order??new List<int>()).Where(x=>x>=0&&x<Names.Length).Distinct().ToList();
         if(Order.Count==0)Order.Add(0);
-        Folded=(Folded??new List<int>()).Where(Has).Distinct().ToList();
+        // Ignore stale saved folds for formerly automatic widgets before migrating their settings.
+        var savedAuto=AutoCollapse??new List<int>{1};
+        Folded=(Folded??new List<int>()).Where(x=>Has(x)&&!savedAuto.Contains(x)).Distinct().ToList();
+        AutoCollapse=savedAuto.Where(CanAutoCollapse).Distinct().ToList();
     }
     public static PanelOptions Load(string root,int fallbackAgent=0){
         try {
@@ -50,17 +76,51 @@ internal class PanelOptions {
         } catch {return false;}
     }
 }
-// The header, widget badges and their lists all use the same filtered rows.
+internal sealed class WidgetFolds {
+    // Header clicks on automatic widgets last only until their content changes.
+    readonly Dictionary<int,bool> temporary=new Dictionary<int,bool>();
+    readonly Dictionary<int,HashSet<string>> requests=new Dictionary<int,HashSet<string>>();
+    public void Reset(){
+        temporary.Clear();
+        requests.Clear();
+    }
+    public bool IsFolded(int n,PanelOptions options,SessionLists lists){
+        if(!options.Automatic(n))return options.Folded.Contains(n);
+        bool empty=(n==0?lists.Sessions:lists.Waiting).Count==0;
+        var current=new HashSet<string>(lists.Waiting.Select(r=>String.Join("\n",r.agent,r.id,r.state,r.at.ToString("R",CultureInfo.InvariantCulture))));
+        HashSet<string> previous;
+        if(requests.TryGetValue(n,out previous)&&!current.IsSubsetOf(previous))temporary.Remove(n);
+        requests[n]=current;
+        bool folded;
+        if(!temporary.TryGetValue(n,out folded))return empty;
+        // Once the default matches the override, resume automatic behavior.
+        if(folded==empty)temporary.Remove(n);
+        return folded;
+    }
+    public void Toggle(int n,PanelOptions options,bool currentlyFolded){
+        if(options.Automatic(n))temporary[n]=!currentlyFolded;
+        else if(currentlyFolded)options.Folded.Remove(n);
+        else if(!options.Folded.Contains(n))options.Folded.Add(n);
+    }
+}
+// Widget badges and their lists use the same filtered rows.
 internal sealed class SessionLists {
     public readonly List<Row> Sessions=new List<Row>();
     public readonly List<Row> Waiting=new List<Row>();
-    public readonly int HeadingCount;
     public SessionLists(PanelOptions options,IEnumerable<Row> rows){
         foreach(var row in rows){
-            if(row.blocked)Waiting.Add(row);
+            if(row.blocked){
+                Waiting.Add(row);
+                continue;
+            }
             if(options.Finished||row.state!="yourTurn")Sessions.Add(row);
         }
-        HeadingCount=options.Has(0)?Sessions.Count:options.Has(1)?Waiting.Count:0;
+    }
+    public IEnumerable<int> DisplayOrder(PanelOptions options){
+        // Bring requests into view without rewriting the user's saved order.
+        if(Waiting.Count>0 && (options.Has(0)||options.Has(1)))
+            return new[]{1}.Concat(options.Order.Where(n=>n!=1));
+        return options.Order;
     }
 }
 internal class Sample {
@@ -70,7 +130,12 @@ internal class Sample {
 internal class Meter {
     public double percent,minutes,reset,at;
     public string Label {get{return minutes==300?"5 hours":minutes==10080?"Week":minutes>=1440?(minutes/1440).ToString("0.#")+" days":minutes>=60?(minutes/60).ToString("0.#")+" hours":minutes+" min";}}
-    public double Pace {get{return Math.Min(1,Math.Max(0,1-(reset-MonitorData.Now)/(minutes*60)));}}
+    public double DisplayPercent {get{return Math.Round(percent,MidpointRounding.AwayFromZero);}}
+    public string Color(bool light) {
+        if(DisplayPercent>=90)return light?"#C42A3F":"#FF6F77";
+        if(DisplayPercent>=50)return light?"#C18B00":"#FBD052";
+        return light?"#1867CD":"#59AAFF";
+    }
 }
 internal class Account {
     public string name;
@@ -224,10 +289,10 @@ internal partial class MonitorData {
         if(DefaultCodexHome)foreach(string file in Files(dirs[0],"codex-*.json")){
             var o=Read(file);string id=Text(o,"sessionId");
             if(Text(o,"agent")!="codex"||!Valid(id))continue;
-            var r=new Row{id=id,agent="codex",state=Text(o,"state"),at=Num(o,"updated"),title=Clean(Text(o,"title"))};
+            var r=new Row{id=id,agent="codex",state=HookState(o),at=Num(o,"updated"),title=Clean(Text(o,"title"))};
             if(now-r.at>(r.blocked?86400:21600)) continue;
             if(r.title=="")r.title=titles.ContainsKey(id)?titles[id]:Project(o);
-            if(r.state=="yourTurn")r.preview=Clean(Text(o,"detail"));
+            if(r.state=="yourTurn"||r.state=="question")r.preview=Clean(Text(o,"detail"));
             Row existing;
             if(!byId.TryGetValue(id,out existing)||r.at>=existing.at)byId[id]=r;
         }

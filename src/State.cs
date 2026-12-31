@@ -135,13 +135,22 @@ internal partial class MonitorData {
     static string FallbackState(string s) {
         switch(s.ToLowerInvariant().Replace("_","").Replace("-","")) {
           case "working":case "busy":case "running": case "active":return "working";
-          case "waiting":case "waitingforinput":case "needsinput":case "waitingforuser":case "awaitinginput":case "blocked":case "requiresaction":return "input";
+          case "question":case "askuserquestion":case "requestuserinput":return "question";
+          case "plan":case "planreview":case "exitplanmode":return "plan";
+          case "input":case "waiting":case "waitingforinput":case "needsinput":case "waitingforuser":case "awaitinginput":
+          case "waitingforuserinput":case "awaitinguserinput":case "needsuserinput":case "blocked":case "requiresaction":return "input";
+          case "approval":case "needsapproval":case "waitingforapproval":case "awaitingapproval":
           case "waitingforpermission":case "permission":case "permissionprompt":return "approval";
           case "completed":case "done":case "finished":return "yourTurn";
           case "error":case "failed":return "error";
           case "interrupted":case "paused":return "interrupted";
           default:return "idle";
         }
+    }
+    static string HookState(Obj o){
+        string state=Text(o,"state");
+        if(state=="yourTurn")return Text(o,"detail").StartsWith("Stopped with an error")?"error":state;
+        return FallbackState(state);
     }
     static string Action(string tool) {
         switch(tool) {
@@ -314,10 +323,9 @@ internal partial class MonitorData {
         if(DefaultClaudeHome)foreach(string dir in dirs) foreach(string file in Files(dir,"claude-*.json")) {
             var o=Read(file); string id=Text(o,"sessionId");
             if(Text(o,"agent")!="claude"||!Valid(id))continue;
-            var state=Text(o,"state");
+            var state=HookState(o);
             var r=new Row {id=id,state=state,host=Text(o,"hostSessionId"),title=Clean(Text(o,"title")),pid=(int)Num(o,"pid"),at=Num(o,"updated")};
             if(state=="question" || state=="yourTurn")r.preview=Clean(Text(o,"detail"));
-            if(state=="yourTurn" && Text(o,"detail").StartsWith("Stopped with an error"))r.state="error";
             if(r.title=="")r.title=Project(o);
             if(!hooks.ContainsKey(id)||hooks[id].at<r.at)hooks[id]=r;
         }

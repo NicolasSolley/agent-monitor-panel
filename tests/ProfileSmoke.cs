@@ -56,22 +56,263 @@ internal static class ProfileSmoke {
         var options = new PanelOptions { Finished = true };
         options.Order.Add(1);
         var shown = new SessionLists(options, rows);
-        Check(shown.Sessions.SequenceEqual(rows) && shown.Waiting.SequenceEqual(blocked)
-              && shown.HeadingCount == 4, "Finished turns appear in Sessions only, with no duplicate heading count");
+        Check(shown.Sessions.SequenceEqual(new[]{working,done}) && shown.Waiting.SequenceEqual(blocked),
+              "Requests appear in Waiting only and finished turns appear in Sessions only");
+        foreach(int agent in new[]{0,1,2}){
+            options.Agent=agent;
+            Check(options.Heading=="Agent Monitor","The panel title stays the same for provider selection "+agent);
+        }
 
         options.Finished = false;
         var hidden = new SessionLists(options, rows);
-        Check(hidden.Sessions.SequenceEqual(new[] { approval, question, working })
-              && hidden.Waiting.SequenceEqual(blocked) && hidden.HeadingCount == 3,
-              "Hiding finished turns updates Sessions and its heading without hiding blockers");
+        Check(hidden.Sessions.SequenceEqual(new[] { working })
+              && hidden.Waiting.SequenceEqual(blocked),
+              "Hiding finished turns keeps requests in Waiting");
 
-        options.Order.Remove(0);
         options.Finished = true;
+        var requests = new[] { approval, question, new Row { state = "input" },
+                               new Row { state = "plan" }, new Row { state = "error" } };
+        options.Order.Remove(1);
+        var sessionsOnly = new SessionLists(options, requests);
+        Check(sessionsOnly.Sessions.Count == 0 && sessionsOnly.Waiting.SequenceEqual(requests)
+              && sessionsOnly.DisplayOrder(options).SequenceEqual(new[] { 1, 0 }) && !options.Has(1),
+              "A Sessions-only layout temporarily shows Waiting for pending requests");
+        Check(new SessionLists(options, new[] { working }).DisplayOrder(options).SequenceEqual(new[] { 0 }),
+              "Waiting disappears again from a Sessions-only layout when the request clears");
+        options.Order.Add(1);
+        var both = new SessionLists(options, requests);
+        Check(both.Waiting.SequenceEqual(requests) && both.Sessions.Count == 0
+              && both.DisplayOrder(options).SequenceEqual(new[] { 1, 0 }),
+              "Every request type appears once in Waiting above Sessions");
+        options.Order.Remove(0);
         var waiting = new SessionLists(options, rows);
-        Check(waiting.Waiting.SequenceEqual(blocked) && waiting.HeadingCount == 2,
+        Check(waiting.Waiting.SequenceEqual(blocked),
               "Waiting alone counts only sessions that need attention");
-        Check(new SessionLists(options, new[] { working, done }).HeadingCount == 0,
+        Check(new SessionLists(options, new[] { working, done }).Waiting.Count == 0,
               "Working and finished sessions do not inflate an empty Waiting heading");
+    }
+
+    static void CheckViewSettings(string root) {
+        var previous=new[]{"","#65AAFF","#A68AFF","#50C9A7","#E8B64B","#F47FA0"};
+        for(int i=1;i<previous.Length;i++){
+            var dir=Path.Combine(root,"Old presets");
+            Put(Path.Combine(dir,"panel-settings.json"),new {AccentColor=previous[i],Details=false});
+            var optionsForColor=PanelOptions.Load(dir);
+            Check(optionsForColor.AccentColor==PanelOptions.AccentValues[i] && !optionsForColor.Details,
+                  "The previous preset follows its deeper replacement without changing preferences");
+            optionsForColor.CustomAccent=true;
+            optionsForColor.AccentColor=previous[i];
+            Check(optionsForColor.Save(dir) && PanelOptions.Load(dir).AccentColor==previous[i],
+                  "Custom colors can still use the previous shade");
+        }
+        foreach(string value in new[]{"#818af4","#000000","#FFFFFF","bad color","#12345678","",null}){
+            var colorRoot=Path.Combine(root,"Accent");
+            Put(Path.Combine(colorRoot,"panel-settings.json"),new{AccentColor=value, Width=2,Details=false});
+            var prefs=PanelOptions.Load(colorRoot);
+            string expected=value!=null && value.Length==7 ? value.ToUpperInvariant() : "";
+            Check(prefs.AccentColor==expected && prefs.Width==2 && !prefs.Details,
+                  "Accent settings normalize valid colors and safely handle invalid data");
+        }
+        var order = new[] { 1, 0, 3, 6 };
+        Put(Path.Combine(root, "panel-settings.json"), new {
+            Simple = true, Agent = 2, Theme = 1, Width = 2, Style = 2, Finished = false, Preview = true,
+            Order = order, AutoCollapse = new[] { 0, 1 }, Folded = new[] { 3 }
+        });
+        Func<PanelOptions, bool> preserved = options => options.Agent == 2 && options.Theme == 1 && options.Width == 2
+            && options.Style == 2 && !options.Finished && options.Preview && options.Order.SequenceEqual(order)
+            && options.AutoCollapse.SequenceEqual(new[] { 0, 1 }) && options.Folded.SequenceEqual(new[] { 3 });
+        var legacy = PanelOptions.Load(root);
+        Check(preserved(legacy), "A legacy Simple profile keeps its agent, appearance, widget order and folds");
+        Check(legacy.Save(root) && preserved(PanelOptions.Load(root)),
+              "Migrated preferences survive saving and reopening");
+    }
+
+    static void CheckWidgetOrder(string root) {
+        var options = new PanelOptions { Order = new[] { 0, 3, 1, 6 }.ToList() };
+        options.Folded.Add(3);
+        Check(options.MoveWidget(6, 0) && options.Order.SequenceEqual(new[] { 6, 0, 3, 1 }),
+              "Moving Recent activity to the first position keeps the other widgets in order");
+        var expected = new[] { 6, 0, 1, 3 };
+        Check(options.MoveWidget(3, 3) && options.Order.SequenceEqual(expected),
+              "Moving Usage limits by ID to the final index works after a previous move");
+        Check(!options.MoveWidget(1, 2) && options.Order.SequenceEqual(expected),
+              "Dropping a widget on its current position changes nothing");
+        Check(!options.MoveWidget(2, 0) && !options.MoveWidget(-1, 0)
+              && !options.MoveWidget(6, -1) && !options.MoveWidget(6, expected.Length)
+              && options.Order.SequenceEqual(expected), "Missing widgets and invalid destinations leave the order intact");
+        var urgent = new SessionLists(options, new[] { new Row { state = "approval" } });
+        Check(urgent.DisplayOrder(options).SequenceEqual(new[] { 1, 6, 0, 3 }) && options.Order.SequenceEqual(expected),
+              "A pending request temporarily brings Waiting forward without overwriting the chosen order");
+        Check(options.Save(root), "The reordered widgets save successfully");
+        var restored = PanelOptions.Load(root);
+        Check(restored.Order.SequenceEqual(expected) && restored.Folded.SequenceEqual(new[] { 3 })
+              && restored.AutoCollapse.SequenceEqual(new[] { 1 }),
+              "Reopening restores the chosen order and keeps fold preferences with each widget");
+    }
+
+    static void CheckRequestRouting(string home) {
+        string local = Path.Combine(home,"local");
+        var monitor = new MonitorData(home,local,true);
+        foreach(var status in new[]{"question","waiting_for_approval","plan_review","needs_user_input","error"}) {
+            Put(Path.Combine(home,".claude","sessions","42.json"),new {
+                sessionId=ThreadId, entrypoint="claude-desktop", kind="interactive", status=status, statusUpdatedAt=Epoch*1000
+            });
+            Put(Path.Combine(local,"AgentMonitor","sessions","codex-test.json"),new {
+                agent="codex", sessionId=ThreadId, state=status, updated=Epoch
+            });
+            var rows=monitor.Fetch(2).rows;
+            var opts=new PanelOptions{HideEmptyWaiting=true};
+            opts.Order.Add(1);
+            var lists=new SessionLists(opts,rows);
+            Check(rows.Count==2 && lists.Waiting.Count==2 && lists.Sessions.Count==0,
+                "Both agents route "+status+" exclusively to Waiting");
+        }
+        var options=new PanelOptions{HideEmptyWaiting=true};
+        options.Order.Add(1);
+        options.AutoCollapse.Clear();
+        options.Folded.Add(1);
+        Check(options.Save(local) && PanelOptions.Load(local).HideEmptyWaiting, "Hide empty Waiting persists");
+        var folds=new WidgetFolds();
+        var sessionLists=new SessionLists(options,new[]{new Row{state="question"}});
+        Check(!folds.IsFolded(1,options,sessionLists), "Hiding empty Waiting opens pending questions even with a prior manual fold");
+        options.HideEmptyWaiting=false;
+        Check(folds.IsFolded(1,options,sessionLists), "Disabling the option restores the saved fold");
+    }
+
+    static void CheckWaitingFolds(string root) {
+        var options = new PanelOptions();
+        Check(options.AutoCollapse.SequenceEqual(new[] { 1 }), "Only Waiting auto-collapses by default");
+        Put(Path.Combine(root, "panel-settings.json"), new { Order = new[] { 0, 1, 6 }, Width = 2 });
+        options = PanelOptions.Load(root);
+        Check(options.Width == 2 && options.AutoCollapse.SequenceEqual(new[] { 1 }),
+              "Older settings gain the Waiting default without losing the existing layout");
+
+        var board = new Board();
+        var folds = new WidgetFolds();
+        Func<int, bool> folded = n => folds.IsFolded(n, options, new SessionLists(options, board.rows));
+        board.rows.Add(new Row { state = "yourTurn" });
+        Check(folded(1) && !folded(6), "Finished work leaves Waiting collapsed and manual widgets open");
+        folds.Toggle(1, options, folded(1));
+        Check(!folded(1), "An empty Waiting widget can be opened manually");
+        board.rows.Add(new Row { state = "working" });
+        Check(!folded(1), "An unrelated status refresh leaves the empty Waiting widget manually open");
+        board.rows.Add(new Row { state = "approval" });
+        Check(!folded(1), "An approval opens Waiting");
+        board.rows.Clear();
+        Check(folded(1), "Waiting resumes automatic collapse after the request clears");
+        board.rows.Add(new Row { state = "question" });
+        Check(!folded(1), "A new question reopens Waiting");
+        folds.Toggle(1, options, folded(1));
+        Check(folded(1) && !options.Folded.Contains(1), "Temporarily hiding a request does not save a manual fold");
+        board.rows.Clear();
+        Check(folded(1), "Waiting stays closed after a hidden request clears");
+        board.rows.Add(new Row { state = "plan" });
+        Check(!folded(1), "The next request opens Waiting even after a manual collapse");
+        folds.Toggle(1, options, folded(1));
+        board.rows.Add(new Row { id = "other", state = "approval", at = Epoch });
+        Check(!folded(1), "A second request reopens Waiting even while the first request is unresolved");
+        folds.Toggle(1, options, folded(1));
+        board.rows.RemoveAt(0);
+        Check(folded(1), "Resolving one of several requests does not undo a manual collapse");
+        board.rows[0].at = Epoch + 1;
+        Check(!folded(1), "A fresh request in the same session reopens Waiting");
+        folds.Toggle(1, options, folded(1));
+        folds.Reset();
+        Check(!folded(1), "Changing preferences clears the temporary override");
+
+        options.AutoCollapse.Add(0);
+        folds.Toggle(6, options, folded(6));
+        Check(folded(6) && options.Folded.Contains(6) && options.Save(root), "Manual folds save alongside auto-collapse choices");
+        options = PanelOptions.Load(root);
+        folds = new WidgetFolds();
+        Check(options.AutoCollapse.OrderBy(n => n).SequenceEqual(new[] { 0, 1 })
+              && folded(0) && !folded(1) && folded(6), "Reopening restores independent per-widget preferences");
+        folds.Toggle(6, options, folded(6));
+        options.AutoCollapse.Clear();
+        Check(!folded(0) && !folded(6) && options.Save(root), "Manual expansion and opting out can be saved");
+        options = PanelOptions.Load(root);
+        Check(options.AutoCollapse.Count == 0 && options.Folded.Count == 0,
+              "An explicit opt-out survives reload without restoring the Waiting default");
+    }
+
+    static void CheckWidgetContent(string root) {
+        var all = Enumerable.Range(0, PanelOptions.Names.Length).ToArray();
+        Put(Path.Combine(root, "panel-settings.json"), new {
+            Order = all, AutoCollapse = new[] { 0, 1, 2, 3, 4, 6 }, Folded = new[] { 3, 5 }
+        });
+        var options = PanelOptions.Load(root);
+        Check(options.AutoCollapse.SequenceEqual(new[] { 0, 1 }) && options.Folded.SequenceEqual(new[] { 5 }),
+              "Migration removes obsolete auto-collapse settings and retains independent manual folds");
+        var folds = new WidgetFolds();
+        var board = new Board();
+        Func<int, bool> folded = n => folds.IsFolded(n, options, new SessionLists(options, board.rows));
+        Check(folded(0) && folded(1) && !folded(2) && !folded(3) && !folded(4) && folded(5) && !folded(6),
+              "Empty non-session widgets respect only their manual fold settings");
+        foreach (int n in all.Skip(2)) folds.Toggle(n, options, folded(n));
+        Check(options.Save(root), "Updated manual folds save after migration");
+        options = PanelOptions.Load(root);
+        Check(options.AutoCollapse.SequenceEqual(new[] { 0, 1 }) && options.Folded.SequenceEqual(new[] { 2, 3, 4, 6 }),
+              "All five manual widgets can be toggled and restored independently");
+
+        var row = new Row { state = "idle" };
+        board.rows.Add(row);
+        Check(!folded(0), "Idle sessions open Sessions");
+        row.state = "yourTurn";
+        options.Finished = false;
+        Check(folded(0), "Sessions uses filtered rows when finished turns are hidden");
+        options.Finished = true;
+        Check(!folded(0), "Showing finished sessions reopens Sessions");
+        row.state = "working";
+        Check(!folded(0) && folded(1), "Working opens Sessions while Waiting remains closed");
+        row.state = "input";
+        Check(folded(0) && !folded(1) && folded(2), "A request opens Waiting and leaves the manual Status counts fold intact");
+        options.Order.Remove(1);
+        options.AutoCollapse.Remove(1);
+        Check(folded(0) && !folded(1), "Requests remain visible even when Waiting is absent from the saved order");
+    }
+
+    // Exercise the parsers directly. No desktop window or accessibility tree is needed.
+    static void CheckDesktopUsage() {
+        var now = new DateTime(2026, 1, 7, 23, 30, 0, DateTimeKind.Local); // Wednesday
+        var thursday = new DateTime(2026, 1, 8, 2, 10, 0, DateTimeKind.Local);
+        var saturday = new DateTime(2026, 1, 10, 7, 0, 0, DateTimeKind.Local);
+        var epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        const string session = "5-hour limit";
+        const string week = "Weekly \u00b7 all models";
+        const string sessionReset = "Resets Thu 2:10 AM";
+        const string weekReset = "Resets Sat 7:00 AM";
+
+        var five = DesktopUsage.ParseButton("Usage: " + session + ": 12%, " + sessionReset, now);
+        Check(five != null && five.percent == 12 && five.minutes == 300
+              && five.reset == (thursday.ToUniversalTime() - epoch).TotalSeconds,
+              "A five-hour reset after midnight uses the next local day");
+        var weekly = DesktopUsage.ParseButton("Usage: " + week + ": 67%, " + weekReset, now);
+        Check(weekly != null && weekly.percent == 67 && weekly.minutes == 7 * 24 * 60
+              && weekly.reset == (saturday.ToUniversalTime() - epoch).TotalSeconds,
+              "The all-model weekly button reports a seven-day window and local reset");
+
+        var empty = DesktopUsage.ParseMeter(session, 0, sessionReset, now);
+        var full = DesktopUsage.ParseMeter(week, 100, weekReset, now);
+        Check(empty != null && empty.percent == 0 && empty.minutes == 300 && empty.reset == five.reset
+              && full != null && full.percent == 100 && full.minutes == 10080 && full.reset == weekly.reset,
+              "Separate meter values preserve both percentage boundaries and match the buttons");
+        Check(DesktopUsage.ParseButton("Usage: 5-hour limit: 101%, Resets Thu 2:10 AM", now) == null
+              && DesktopUsage.ParseMeter(session, -1, sessionReset, now) == null
+              && DesktopUsage.ParseMeter(week, 101, weekReset, now) == null
+              && DesktopUsage.ParseMeter(week, double.NaN, weekReset, now) == null,
+              "Invalid percentages cannot become usage readings");
+        Check(DesktopUsage.ParseButton("Usage: Storage: 12%, Resets Thu 2:10 AM", now) == null
+              && DesktopUsage.ParseMeter("Context window", 12, sessionReset, now) == null,
+              "Unrelated labels are ignored even with valid percentages and reset times");
+        const string modelWeek = "Weekly \u00b7 Sonnet only";
+        Check(DesktopUsage.ParseButton("Usage: " + modelWeek + ": 67%, " + weekReset, now) == null
+              && DesktopUsage.ParseMeter(modelWeek, 67, weekReset, now) == null,
+              "Model-specific weekly usage cannot stand in for all models");
+        Check(DesktopUsage.ParseButton("Usage: 5-hour limit: 12%, Resets Thu 2:67 AM", now) == null
+              && DesktopUsage.ParseMeter(week, 67, "Resets Sat 26:00 PM", now) == null,
+              "Invalid reset times are rejected");
+        Check(DesktopUsage.ParseMeter(session, 12, sessionReset, thursday.AddMinutes(1)) == null,
+              "An expired five-hour reset cannot roll forward to next week");
     }
 
     static void Append(string log, object entry) {
@@ -206,7 +447,23 @@ internal static class ProfileSmoke {
               "Hook state merges without duplication and puts requests first");
         Check(a.Fetch(2).rows.Single().state == "yourTurn", "Second profile hook cannot affect first profile");
         var restored = PanelOptions.Load(prefsTwo, reopened.DetectAgent());
-        Check(restored.Agent == 1 && restored.Width == 0 && restored.Theme == 1 && !restored.Has(5)
+        Check(restored.Width == 1 && restored.Pixels == 326 && new PanelOptions().Pixels == 326,
+              "Legacy Narrow and new profiles use Regular width");
+        Check(PanelOptions.Load(prefsOne).Pixels == 420, "Saved Wide width is preserved");
+        var sizeRoot=Path.Combine(prefsTwo,"custom-size");
+        Directory.CreateDirectory(sizeRoot);
+        foreach(int mode in new[]{0,1,2}){
+            Put(Path.Combine(sizeRoot,"panel-settings.json"),new {Limits=mode});
+            Check(PanelOptions.Load(sizeRoot).Limits==(mode==2?2:1),
+                "Saved gauge mode "+mode+" maps to Detailed or Rings");
+        }
+        var sizeOptions=new PanelOptions{CustomWidth=389,CustomHeight=218};
+        Check(sizeOptions.Save(sizeRoot) && PanelOptions.Load(sizeRoot).Pixels==389 &&
+              PanelOptions.Load(sizeRoot).CustomHeight==218, "Custom dimensions survive a restart");
+        sizeOptions.CustomWidth=0;sizeOptions.CustomHeight=0;
+        Check(sizeOptions.Save(sizeRoot) && PanelOptions.Load(sizeRoot).Pixels==326 &&
+              PanelOptions.Load(sizeRoot).CustomHeight==0,"Reset restores regular width and automatic height");
+        Check(restored.Agent == 1 && restored.Theme == 1 && !restored.Has(5)
               && reopened.Fetch(restored.Agent).rows.Single().title == "Second task",
               "Saved preference wins when another provider becomes available");
         Check(PanelOptions.Load(prefsOne, a.DetectAgent()).Has(5),
@@ -235,6 +492,37 @@ internal static class ProfileSmoke {
         Check(invalid.Fetch(2).rows.Count==0,"Invalid overrides cannot fall back to default sessions");
 
         CheckLists();
+        foreach(int percent in new[]{0,49,50,89,90,100}){
+            var gauge=new Meter{percent=percent};
+            Check(gauge.Color(false)==(percent<50?"#59AAFF":percent<90?"#FBD052":"#FF6F77") &&
+                  gauge.Color(true)==(percent<50?"#1867CD":percent<90?"#C18B00":"#C42A3F"),
+                  "Usage gauge color in dark and light mode at "+percent+"%");
+        }
+        PlacementSmoke.Check();
+        CheckViewSettings(Path.Combine(root, "View preferences"));
+        CheckWidgetOrder(Path.Combine(root, "Widget order"));
+        CheckRequestRouting(Path.Combine(root,"Input routing"));
+        CheckWaitingFolds(Path.Combine(root, "Widget preferences"));
+        CheckWidgetContent(Path.Combine(root, "Legacy widget folds"));
+        CheckDesktopUsage();
+        foreach(bool light in new[]{false,true}){
+            Func<double,string> color=pct=>new Meter{percent=pct}.Color(light);
+            Check(color(0)==color(49) && color(50)==color(89) && color(90)==color(100)
+                  && new[]{color(49),color(50),color(90)}.Distinct().Count()==3,
+                  (light?"Light":"Dark")+" gauges change color at 50% and 90%");
+        }
+        var readings=new System.Collections.Generic.List<Meter>{
+            new Meter{percent=21,minutes=300,at=Epoch,reset=Epoch+8000},
+            new Meter{percent=56,minutes=10080,at=Epoch,reset=Epoch+180000}
+        };
+        DesktopUsage.Save(prefsOne,123456,readings);
+        var restoredUsage=DesktopUsage.Load(prefsOne,123456,Epoch+60);
+        Check(restoredUsage.Count==2 && restoredUsage.First().percent==21 && restoredUsage.Last().percent==56,
+              "Saved percentages round-trip with both reset times");
+        Check(DesktopUsage.Load(prefsOne,123456,Epoch+8100).Single().minutes==10080,
+              "Expired five-hour readings disappear independently");
+        Check(!DesktopUsage.Load(prefsTwo,123456,Epoch+60).Any() && !DesktopUsage.Load(prefsOne,654321,Epoch+60).Any(),
+              "Other profiles and new app instances do not inherit saved usage");
         CheckBackground(Path.Combine(root, "Two jobs"), 2);
         CheckBackground(Path.Combine(root, "Missing job history"), 0);
         CheckBackground(Path.Combine(root, "Approval during job"), 1);

@@ -22,30 +22,30 @@ using Brush = System.Windows.Media.Brush;
 partial class PanelWindow : Window {
     readonly string data=P.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AgentMonitor");
     readonly MonitorData reader;
+    readonly DesktopUsage usage=new DesktopUsage();
     StackPanel list=new StackPanel();
-    TextBlock title;
     Border pin;
     Shape pinIcon;
     ScrollViewer scroll;
     Dictionary<TextBlock,double> times=new Dictionary<TextBlock,double>();
     string last=null;
     PanelOptions opt;
-    bool editing,expanded;
+    bool expanded;
     int tab;
-    StackPanel container;
+    DockPanel container;
     Board current=new Board();
     readonly List<Row> recent=new List<Row>();
     readonly Dictionary<string,string> prior=new Dictionary<string,string>();
     bool primed;
     string Fg {get{return Light?"#23232A":"#F1F1F3";}}
     string Muted {get{return Light?"#656572":"#A9A9B3";}}
-    string Accent {get{return Light?"#AF4529":"#EFA383";}}
+    string Accent {get{return palette.Ink;}}
     string Surface {get{return Light?"#FFFFFF":"#303035";}}
     string Rule {get{return Light?"#DCDCE3":"#404045";}}
     string Hover {get{return Light?"#DFDFE8":"#3F3F46";}}
     bool Light {get{return opt.Theme==1;}}
     string Ink(Row r){return !Light?r.color:r.state=="error"?"#B12024":r.blocked?"#944000":r.state=="working"?"#1B61A3":r.state=="yourTurn"?"#137553":"#646474";}
-    string AgentColor(string a){return a=="Codex"?(Light?"#3173CD":"#68ACFF"):Accent;}
+    string AgentColor(string a){return a=="Codex"?(Light?"#3173CD":"#68ACFF"):(Light?"#AF4529":"#EFA383");}
     static Border Space(double h){return new Border{Height=h};}
     Border Divider(){return new Border{Height=1,Background=Paint(Rule),Margin=new Thickness(15,1,15,4)};}
     static void LeftOf(DockPanel panel,UIElement child){DockPanel.SetDock(child,Dock.Left);panel.Children.Add(child);}
@@ -112,8 +112,10 @@ partial class PanelWindow : Window {
         reading=true;
         int selected=opt.Agent;
         try {
+            bool showLimits=selected!=1 && reader.DefaultClaudeHome && opt.DesktopMeters && (opt.Has(3)||opt.Has(4));
             var next=await System.Threading.Tasks.Task.Run(()=>reader.Fetch(selected));
             if(selected!=opt.Agent || !IsLoaded)return;
+            if(showLimits)usage.Merge(next,data);
             bool alert=false;
             foreach(var row in next.rows.OrderBy(r=>r.at)) {
                 string k=row.agent+row.id;
@@ -149,82 +151,198 @@ partial class PanelWindow : Window {
     void UpdatePin(){
         pin.ToolTip=Topmost?"Unpin window":"Keep on top";
         pinIcon.Stroke=Paint(Topmost?Accent:Muted);
-        pinIcon.Fill=Topmost?Paint(Light?"#F7CDBB":"#633F33"):Brushes.Transparent;
+        pinIcon.Fill=Topmost?Paint(palette.Soft):Brushes.Transparent;
         System.Windows.Automation.AutomationProperties.SetName(pin,(string)pin.ToolTip);
+    }
+    sealed class ResizeDrag {
+        public Border Grip;
+        public Point Pointer;
+        public Rect Start,Area;
+        public int X,Y;
+        public double PreferredHeight;
+    }
+    ResizeDrag resizeDrag;
+    Point PointerPosition(){
+        var source=PresentationSource.FromVisual(this);
+        return source.CompositionTarget.TransformFromDevice.Transform(PointToScreen(Mouse.GetPosition(this)));
+    }
+    void FitPanelContent(Rect area){
+        MinWidth=Math.Min(SettingsPlacement.PanelMinWidth,area.Width);
+        bool screenChanged=MaxHeight!=area.Height;
+        MaxHeight=area.Height;
+        if(!IsLoaded || scroll==null || !scroll.IsLoaded)return;
+        // The extent includes all unfolded rows, even when the viewport currently clips them.
+        double chrome=ActualHeight-scroll.ActualHeight;
+        double minimum=Math.Min(area.Height,Math.Ceiling(chrome+scroll.ExtentHeight));
+        if(MinHeight==minimum && !screenChanged)return;
+        MinHeight=minimum;
+        var d=resizeDrag;
+        double preferred=d!=null && d.PreferredHeight>0?d.PreferredHeight:opt.CustomHeight;
+        if(preferred>0){
+            Height=Math.Min(area.Height,Math.Max(preferred,minimum));
+            if(d!=null && d.Y<0)Top=Math.Max(area.Top,d.Start.Bottom-Height);
+            else if(d!=null && Top+Height>area.Bottom)Top=area.Bottom-Height;
+        }
+    }
+    void ApplyPanelSize(Rect area){
+        FitPanelContent(area);
+        Width=Math.Min(Math.Max(MinWidth,opt.Pixels),area.Width);
+        bool manual=opt.CustomHeight>0;
+        SizeToContent=manual?SizeToContent.Manual:SizeToContent.Height;
+        Height=manual?Math.Min(Math.Max(MinHeight,opt.CustomHeight),area.Height):double.NaN;
+    }
+    void ResizeTo(Point pointer){
+        var d=resizeDrag;
+        if(d==null)return;
+        var delta=pointer-d.Pointer;
+        var r=SettingsPlacement.Resize(d.Start,d.Area,d.X,d.Y,delta,Math.Max(MinHeight,SettingsPlacement.PanelMinHeight));
+        if(d.X!=0){
+            Width=r.Width;
+            if(d.X<0)Left=r.Left;
+        }
+        if(d.Y!=0 && (delta.Y!=0 || d.PreferredHeight>0)){
+            // Persist the drag target, never the temporary height required by the current rows.
+            d.PreferredHeight=SettingsPlacement.Resize(d.Start,d.Area,d.X,d.Y,delta).Height;
+            SizeToContent=SizeToContent.Manual;
+            Height=r.Height;
+            Top=r.Top;
+        }
+    }
+    void EndResize(bool commit){
+        var d=resizeDrag;
+        if(d==null)return;
+        resizeDrag=null;
+        if(d.Grip.IsMouseCaptured)d.Grip.ReleaseMouseCapture();
+        if(!commit){
+            Left=d.Start.Left;Top=d.Start.Top;
+            ApplyPanelSize(d.Area);
+        }else{
+            if(d.X!=0 && Width!=d.Start.Width)opt.CustomWidth=(int)Math.Round(Width);
+            if(d.PreferredHeight>0)opt.CustomHeight=(int)Math.Round(d.PreferredHeight);
+            SavePreferences();Save();
+        }
+        PositionSettings();
+    }
+    Border ResizeGrip(int x,int y){
+        bool corner=x!=0 && y!=0;
+        var grip=new Border{
+            Width=x==0?double.NaN:corner?15:6,Height=y==0?double.NaN:corner?15:6,
+            HorizontalAlignment=x<0?HorizontalAlignment.Left:x>0?HorizontalAlignment.Right:HorizontalAlignment.Stretch,
+            VerticalAlignment=y<0?VerticalAlignment.Top:y>0?VerticalAlignment.Bottom:VerticalAlignment.Stretch,
+            Cursor=x==0?Cursors.SizeNS:y==0?Cursors.SizeWE:x==y?Cursors.SizeNWSE:Cursors.SizeNESW,
+            // A nonzero alpha also catches the very tips of the rounded corners on Windows.
+            Background=Paint("#01000000")
+        };
+        grip.MouseLeftButtonDown+=(s,e)=>{
+            e.Handled=true;
+            if(e.ClickCount==2){
+                opt.Width=1;opt.CustomWidth=opt.CustomHeight=0;
+                Change();Save();return;
+            }
+            if(grip.CaptureMouse())resizeDrag=new ResizeDrag{Grip=grip,X=x,Y=y,Pointer=PointerPosition(),
+                Start=new Rect(Left,Top,ActualWidth,ActualHeight),Area=PanelWorkArea()};
+        };
+        grip.MouseMove+=(s,e)=>{if(grip.IsMouseCaptured)ResizeTo(PointerPosition());};
+        grip.MouseLeftButtonUp+=(s,e)=>{
+            if(!grip.IsMouseCaptured)return;
+            e.Handled=true;ResizeTo(PointerPosition());EndResize(true);
+        };
+        grip.LostMouseCapture+=(s,e)=>{if(resizeDrag!=null && resizeDrag.Grip==grip)EndResize(false);};
+        return grip;
+    }
+    Grid ResizeFrame(){
+        var frame=new Grid{Margin=new Thickness(-1)};
+        container.Margin=new Thickness(1);
+        frame.Children.Add(container);
+        foreach(int side in new[]{-1,1}){
+            frame.Children.Add(ResizeGrip(side,0));
+            frame.Children.Add(ResizeGrip(0,side));
+        }
+        foreach(int x in new[]{-1,1})
+            foreach(int y in new[]{-1,1})frame.Children.Add(ResizeGrip(x,y));
+        return frame;
     }
     public PanelWindow() {
         reader=new MonitorData(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),false);
         opt=PanelOptions.Load(data,reader.DetectAgent());
-        Title="Agent Monitor — "+opt.Heading; Width=opt.Pixels;
-        ResizeMode=ResizeMode.NoResize;WindowStyle=WindowStyle.None;SizeToContent=SizeToContent.Height;
+        ResizeMode=ResizeMode.NoResize;WindowStyle=WindowStyle.None;
+        ApplyPanelSize(SystemParameters.WorkArea);
         AllowsTransparency=true; Background=Brushes.Transparent;Topmost=opt.OnTop;ShowActivated=false;
         WindowStartupLocation=WindowStartupLocation.Manual;UseLayoutRounding=true;
         TextOptions.SetTextFormattingMode(this,TextFormattingMode.Display);
         Place();
         try{
-           using(var ico=System.Drawing.Icon.ExtractAssociatedIcon(P.Combine(data,"bin","agent-monitor.exe"))){
+           using(var ico=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location)){
                Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(ico.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
            }
         }catch{}
         BuildView();
+        LocationChanged+=(s,e)=>{
+            var area=PanelWorkArea();
+            if(area.Height!=MaxHeight)FitPanelContent(area);
+            PositionSettings();
+        };
         SizeChanged+=(s,e)=>{
-            var a=SystemParameters.WorkArea;
-            if(Left>=a.Left && Left<a.Right && Top>=a.Top && Top<a.Bottom && Top+ActualHeight>a.Bottom-8)
-                Top=Math.Max(a.Top,a.Bottom-ActualHeight-8);
+            var a=PanelWorkArea();
+            if(resizeDrag==null && Left>=a.Left && Left<a.Right && Top>=a.Top && Top<a.Bottom && Top+ActualHeight>a.Bottom)
+                Top=Math.Max(a.Top,a.Bottom-ActualHeight);
+            PositionSettings();
         };
         var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(1000)};
         timer.Tick+=(s,e)=>Tick();
         Loaded+=(s,e)=>{Tick();timer.Start();};
-        PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape&&editing){editing=false;BuildView();e.Handled=true;}};
+        PreviewKeyDown+=SettingsEscape;
         Closed+=(s,e)=>{timer.Stop();Save();};
     }
-    void Change(){
+    void SavePreferences(){
         if(!opt.Save(data))MessageBox.Show(this,"Couldn't save the panel preferences. They will apply until you close the panel.","Agent Monitor");
+    }
+    void Change(){
+        widgetFolds.Reset();
+        SavePreferences();
         BuildView();
     }
     void BuildView(){
-        var a=SystemParameters.WorkArea;
+        palette=new AccentPalette(opt.AccentColor,Light);
+        var a=PanelWorkArea();
+        double offset=scroll==null?0:scroll.VerticalOffset;
         double before=Width;
-        Width=editing?Math.Max(348,opt.Pixels):opt.Pixels;
-        if(Left+before/2>a.Left+a.Width/2)Left+=before-Width;
-        if(Left>=a.Left && Left<a.Right)Left=Math.Min(Left,a.Right-Width-4);
-        Topmost=opt.OnTop;
-        container=new StackPanel();
-        Title="Agent Monitor — "+(opt.Agent==2?"Both":opt.Agent==1?"Codex":"Claude");
         list=new StackPanel();last=null;
-        var head=new DockPanel{LastChildFill=true,Background=Brushes.Transparent,Margin=new Thickness(14,9,9,7)};
+        scroll=new ScrollViewer{Content=list,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new Thickness(0,0,0,5)};
+        // Finish scrolling layout before changing window bounds so the viewport updates too.
+        scroll.Loaded+=(s,e)=>{if(s==scroll)FitPanelContent(PanelWorkArea());};
+        scroll.ScrollChanged+=(s,e)=>{
+            if(s==scroll && e.ExtentHeightChange!=0)
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{if(s==scroll)FitPanelContent(PanelWorkArea());}));
+        };
+        ApplyPanelSize(a);
+        if(Left+before/2>a.Left+a.Width/2)Left+=before-Width;
+        if(Left>=a.Left && Left<a.Right)Left=Math.Min(Left,a.Right-Width);
+        Topmost=opt.OnTop;
+        container=new DockPanel();
+        Title="Agent Monitor — "+(opt.Agent==2?"Both":opt.Agent==1?"Codex":"Claude");
+        var head=new DockPanel{LastChildFill=true,Background=Brushes.Transparent,Margin=new Thickness(15,10,9,8)};
         head.MouseLeftButtonDown+=(s,e)=>{if(e.LeftButton==MouseButtonState.Pressed){try{DragMove();Save();}catch(InvalidOperationException){}}};
         var close=Btn(Symbol("M0,0 L10,10 M0,10 L10,0",Muted,1.45),"Close panel",()=>Close());
         Right(head,close);
-        pinIcon=Symbol("M4,0 L13,0 13,2 11.5,2 11.5,7 14,9.5 14,10 3,10 3,9.5 5.5,7 5.5,2 4,2 Z M8.5,10 L8.5,15","#EDA181",1.28);
+        pinIcon=Symbol("M4,0 L13,0 13,2 11.5,2 11.5,7 14,9.5 14,10 3,10 3,9.5 5.5,7 5.5,2 4,2 Z M8.5,10 L8.5,15",Accent,1.28);
         pinIcon.RenderTransformOrigin=new Point(.5,.5);pinIcon.RenderTransform=new RotateTransform(30);pinIcon.Margin=new Thickness(-2,0,0,0);
         pin=Btn(pinIcon,"Unpin window",()=>{opt.OnTop=!opt.OnTop;Change();});UpdatePin();Right(head,pin);
-        var gear=Text("\uE713",15,editing?Accent:Muted,false);
+        var gear=Text("\uE713",15,Muted,false);
         gear.FontFamily=new FontFamily("Segoe MDL2 Assets");gear.HorizontalAlignment=HorizontalAlignment.Center;
-        var settings=Btn(gear,editing?"Close settings":"Settings",()=>{editing=!editing;BuildView();});
-        if(editing)settings.Background=Paint(Surface);
-        Right(head,settings);
-        var mark=new Grid{Width=21,Height=21,Margin=new Thickness(0,0,9,0)};
-        for(int i=0;i<6;i++){
-            var ray=new Border{Background=Paint(opt.Agent==1?AgentColor("Codex"):"#E69270"),Width=2.2,Height=19-(i%2),CornerRadius=new CornerRadius(1.1),RenderTransformOrigin=new Point(.5,.5),RenderTransform=new RotateTransform(8+i*30)};
-            mark.Children.Add(ray);
-        }
-        head.Children.Add(mark);
-        title=Text(opt.Heading,14,Fg,true); title.ToolTip="Agent Monitor  •  Drag here to move";
-        head.Children.Add(title);container.Children.Add(head);
-        container.Children.Add(Divider());
-        double cap=Math.Max(200,a.Height-78);
-        if(editing){
-            var page=Editor();
-            page.Measure(new Size(Width-28,Double.PositiveInfinity));
-            double available=Math.Min(page.DesiredSize.Height+5,cap*.70);
-            container.Children.Add(new ScrollViewer{Content=page,MaxHeight=available,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
-            container.Children.Add(Divider());cap-=available+6;
-        }
-        scroll=new ScrollViewer{Content=list,MaxHeight=Math.Min(opt.Order.Count>1?860:448,cap),HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new Thickness(0,0,0,5)};
+        settingsButton=Btn(gear,"Settings",ToggleSettings);
+        settingsButton.MouseLeave+=(s,e)=>UpdateSettingsButton();
+        UpdateSettingsButton();
+        Right(head,settingsButton);
+        var title=Text(opt.Heading,15,Fg,true);
+        title.ToolTip=(opt.Agent==2?"Claude Code and Codex":opt.Agent==1?"Codex":"Claude Code")+" · Drag here to move";
+        head.Children.Add(title);DockPanel.SetDock(head,Dock.Top);container.Children.Add(head);
+        var divider=Divider();DockPanel.SetDock(divider,Dock.Top);container.Children.Add(divider);
         container.Children.Add(scroll);
-        Content=new Border{CornerRadius=new CornerRadius(16),BorderBrush=Paint(Light?"#C7C8D0":"#505057"),BorderThickness=new Thickness(1),Background=Paint(Light?"#F5F5F8":"#232326"),Child=container};
+        Content=new Border{CornerRadius=new CornerRadius(16),BorderBrush=Paint(Light?"#C7C8D0":"#505057"),BorderThickness=new Thickness(1),Background=Paint(Light?"#F5F5F8":"#232326"),Child=ResizeFrame()};
         Render();
+        if(offset>0)scroll.ScrollToVerticalOffset(offset);
+        RefreshSettings();
     }
     [STAThread] public static void Main(){
         bool fresh;

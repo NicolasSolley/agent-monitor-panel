@@ -177,8 +177,7 @@ internal static class Install {
             link.SetPath(exe);
             link.SetWorkingDirectory(directory);
             link.SetDescription("Local Claude Code and Codex sessions");
-            string icon = Path.Combine(directory,"bin","agent-monitor.exe");
-            if (File.Exists(icon) && Hash(icon)==Sha) link.SetIconLocation(icon, 0);
+            link.SetIconLocation(exe,0);
             persist.Save(file, true);
         } finally {
             Marshal.FinalReleaseComObject(link);

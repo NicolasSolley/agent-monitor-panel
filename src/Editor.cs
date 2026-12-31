@@ -4,21 +4,30 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Automation;
+using Ellipse=System.Windows.Shapes.Ellipse;
 
 partial class PanelWindow {
     Border Cell(UIElement child,string tip,Action fn,bool active){
         var b=Btn(child,tip,fn);
         b.Width=Double.NaN;b.Height=Double.NaN;b.CornerRadius=new CornerRadius(6);
         b.Padding=new Thickness(5,6,5,6);b.Margin=new Thickness(1);
-        var baseBrush=active?Paint(Light?"#FFE1D3":"#553B32"):Brushes.Transparent;
+        var baseBrush=active?Paint(palette.Soft):Brushes.Transparent;
         b.Background=baseBrush;
+        if(active){
+            b.BorderThickness=new Thickness(1);b.BorderBrush=Paint(palette.Edge);
+            b.Padding=new Thickness(4,5,4,5);
+            b.MouseEnter+=(s,e)=>b.Background=baseBrush;
+        }
         b.MouseLeave+=(s,e)=>b.Background=baseBrush;
         return b;
     }
     Border Word(string label,string tip,Action fn,bool active){
-        var t=Text(label,12,active?Accent:Fg,true);t.HorizontalAlignment=HorizontalAlignment.Center;
+        var t=Text(label,12,active?palette.OnSoft:Fg,true);t.HorizontalAlignment=HorizontalAlignment.Center;
         return Cell(t,tip,fn,active);
     }
     Border Segments(string[] choices,int selected,Action<int> set){
@@ -26,39 +35,154 @@ partial class PanelWindow {
         for(int i=0;i<choices.Length;i++){
             int idx=i;g.Children.Add(Word(choices[i],choices[i],()=>set(idx),idx==selected));
         }
-        return new Border{Child=g,CornerRadius=new CornerRadius(8),Padding=new Thickness(2),Background=Paint(Surface)};
+        return new Border{Child=g,CornerRadius=new CornerRadius(8),Padding=new Thickness(2),Background=Paint(Light?Surface:"#29292E")};
+    }
+    void DisplayRow(StackPanel parent,string name,FrameworkElement control){
+        var row=new Grid{Margin=new Thickness(4,3,4,3)};
+        row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(32,GridUnitType.Star)});
+        row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(68,GridUnitType.Star)});
+        var label=Para(name,12.5,Fg);label.Margin=new Thickness(0,0,6,0);
+        Grid.SetColumn(control,1);row.Children.Add(label);row.Children.Add(control);
+        parent.Children.Add(row);
     }
     void Choose(StackPanel parent,string name,string[] labels,int value,Action<int> set){
-        var t=Text(name,11.5,Muted,true);t.Margin=new Thickness(1,9,0,4);parent.Children.Add(t);
-        parent.Children.Add(Segments(labels,value,i=>{set(i);Change();}));
+        var choices=Segments(labels,value,i=>{set(i);Change();});
+        if(tab==1){
+            DisplayRow(parent,name,choices);
+        }else{
+            var t=Text(name,12.5,Fg,true);t.Margin=new Thickness(3,9,0,6);parent.Children.Add(t);
+            parent.Children.Add(choices);
+        }
     }
     void Switch(StackPanel parent,string name,bool on,Action<bool> set) {
         var line=new DockPanel();
-        var toggle=new Border{Background=Paint(on?Accent:(Light?"#B8BAC2":"#555760")),CornerRadius=new CornerRadius(12),Width=32,Height=18,
-          Child=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(8),Background=Paint(on&&!Light?"#2A1E1C":"#FFFFFF"),Margin=new Thickness(2,0,2,0),HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left}};
+        var toggle=new Border{Background=Paint(on?palette.Fill:(Light?"#B8BAC2":"#555760")),CornerRadius=new CornerRadius(12),Width=32,Height=18,
+          Child=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(8),Background=Paint(on?palette.OnFill:"#FFFFFF"),Margin=new Thickness(2,0,2,0),HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left}};
+        if(on)OutlineControl(toggle);
         Right(line,toggle);line.Children.Add(Text(name,12.5,Fg,false));
         parent.Children.Add(Cell(line,name+(on?" on":" off"),()=>{set(!on);Change();},false));
     }
-    Border ActionIcon(string glyph,string hint,Action fn,bool accent) {
-        var t=Text(glyph,13,accent?Accent:Muted,false);t.FontFamily=new FontFamily("Segoe MDL2 Assets");t.HorizontalAlignment=HorizontalAlignment.Center;
-        return Btn(t,hint,fn);
+    sealed class WidgetDrag {
+        public StackPanel Rows;
+        public Border Source;
+        public int Widget,From,Target;
+        public double StartY;
+        public bool Moving;
+    }
+    WidgetDrag widgetDrag;
+    readonly Border[] widgetHandles=new Border[PanelOptions.Names.Length];
+
+    void UpdateWidgetDrag(Point point){
+        var d=widgetDrag;
+        if(d==null)return;
+        double dy=point.Y-d.StartY;
+        if(!d.Moving){
+            if(Math.Abs(dy)<SystemParameters.MinimumVerticalDragDistance)return;
+            d.Moving=true;
+            Panel.SetZIndex(d.Source,1);
+            d.Source.Background=Paint(Surface);
+            d.Source.BorderBrush=Paint(Accent);
+        }
+        // Keep each slot in place for hit testing. Only its contents move during the drag.
+        double top=VisualTreeHelper.GetOffset(d.Source).Y;
+        double height=d.Source.ActualHeight;
+        double y=Math.Max(0,Math.Min(top+dy,d.Rows.ActualHeight-height));
+        ((TranslateTransform)d.Source.RenderTransform).Y=y-top;
+        int target=0;
+        foreach(Border row in d.Rows.Children){
+            if(y+height/2<VisualTreeHelper.GetOffset(row).Y+row.ActualHeight)break;
+            target++;
+        }
+        if(target!=d.Target){
+            d.Target=target;
+            for(int i=0;i<d.Rows.Children.Count;i++){
+                if(i==d.From)continue;
+                var shift=(TranslateTransform)d.Rows.Children[i].RenderTransform;
+                double next=i<d.From && i>=target?height:i>d.From && i<=target?-height:0;
+                if(shift.Y==next && !shift.HasAnimatedProperties)continue;
+                double before=shift.Y;
+                shift.Y=next;
+                if(SystemParameters.ClientAreaAnimation)
+                    shift.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(before,next,TimeSpan.FromMilliseconds(100)){
+                        FillBehavior=FillBehavior.Stop,EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}});
+            }
+        }
+        // Scroll only if the dragged row would leave the settings viewport.
+        var pos=d.Source.TranslatePoint(new Point(),settingsScroll);
+        if(pos.Y<0 || pos.Y+height>settingsScroll.ViewportHeight)d.Source.BringIntoView();
+    }
+    void EndWidgetDrag(bool commit){
+        var d=widgetDrag;
+        if(d==null)return;
+        widgetDrag=null;
+        if(d.Source.IsMouseCaptured)d.Source.ReleaseMouseCapture();
+        foreach(Border row in d.Rows.Children)row.RenderTransform=new TranslateTransform();
+        Panel.SetZIndex(d.Source,0);
+        d.Source.BorderBrush=null;
+        d.Source.Background=d.Source.IsMouseOver?Paint(Hover):Brushes.Transparent;
+        if(commit && d.Moving && opt.MoveWidget(d.Widget,d.Target))Change();
+    }
+    void EnableReorder(StackPanel rows,Border row,int widget){
+        widgetHandles[widget]=row;
+        row.RenderTransform=new TranslateTransform();
+        row.Cursor=Cursors.Hand;
+        row.Focusable=true;
+        row.Background=Brushes.Transparent;
+        row.CornerRadius=new CornerRadius(8);
+        row.BorderThickness=new Thickness(1);
+        AutomationProperties.SetName(row,"Reorder "+PanelOptions.Names[widget]);
+        AutomationProperties.SetHelpText(row,"Drag the row or use the up and down keys.");
+        row.MouseEnter+=(s,e)=>{if(widgetDrag==null)row.Background=Paint(Hover);};
+        row.MouseLeave+=(s,e)=>{if(widgetDrag==null || widgetDrag.Source!=row)row.Background=Brushes.Transparent;};
+        // The remove button handles its own press before this bubbles to the row.
+        row.MouseLeftButtonDown+=(s,e)=>{
+            e.Handled=true;
+            row.Focus();
+            int from=rows.Children.IndexOf(row);
+            if(row.CaptureMouse())widgetDrag=new WidgetDrag{Rows=rows,Source=row,Widget=widget,
+                StartY=e.GetPosition(rows).Y,From=from,Target=from};
+        };
+        row.MouseMove+=(s,e)=>{if(row.IsMouseCaptured)UpdateWidgetDrag(e.GetPosition(rows));};
+        row.MouseLeftButtonUp+=(s,e)=>{
+            if(!row.IsMouseCaptured)return;
+            e.Handled=true;
+            UpdateWidgetDrag(e.GetPosition(rows));
+            EndWidgetDrag(true);
+        };
+        row.LostMouseCapture+=(s,e)=>{if(widgetDrag!=null && widgetDrag.Source==row)EndWidgetDrag(false);};
+        row.KeyDown+=(s,e)=>{
+            if(!row.IsKeyboardFocused || widgetDrag!=null || (e.Key!=Key.Up && e.Key!=Key.Down))return;
+            e.Handled=true;
+            if(opt.MoveWidget(widget,opt.Order.IndexOf(widget)+(e.Key==Key.Up?-1:1))){
+                Change();
+                widgetHandles[widget].Focus();
+                widgetHandles[widget].BringIntoView();
+            }
+        };
     }
     void WidgetLine(StackPanel parent,int n){
-        var line=new DockPanel{Margin=new Thickness(3,5,0,5)};
+        var line=new DockPanel{Margin=new Thickness(3,4,0,4)};
         string name=PanelOptions.Names[n];
-        int index=opt.Order.IndexOf(n);
-        if(index<0) {
+        var row=new Border{Child=line};
+        if(!opt.Has(n)) {
             var add=Word("+ Add","Add "+name,()=>{opt.Order.Add(n);Change();},true);add.Width=57;
             Right(line,add);
-        } else {
-            if(opt.Order.Count>1)Right(line,ActionIcon("\uE738","Remove "+name,()=>{opt.Order.Remove(n);opt.Folded.Remove(n);Change();},false));
-            if(index<opt.Order.Count-1)Right(line,ActionIcon("\uE70D","Move "+name+" down",()=>{opt.Order.RemoveAt(index);opt.Order.Insert(index+1,n);Change();},false));
-            if(index>0)Right(line,ActionIcon("\uE70E","Move "+name+" up",()=>{opt.Order.RemoveAt(index);opt.Order.Insert(index-1,n);Change();},false));
+        } else if(opt.Order.Count>1){
+            var remove=Btn(Symbol("M0,0 L9,9 M0,9 L9,0",Muted,1.4),"Remove "+name,()=>{
+                opt.Order.Remove(n);opt.Folded.Remove(n);Change();
+            });
+            Right(line,remove);
+            var dots=new UniformGrid{Rows=3,Columns=2,Width=14,Height=20,Margin=new Thickness(9,0,10,0),
+                ToolTip="Drag anywhere on this row to reorder"};
+            for(int i=0;i<6;i++)dots.Children.Add(new Ellipse{Width=3.5,Height=3.5,Fill=Paint(Muted)});
+            Right(line,dots);
+            line.Margin=new Thickness(5,5,0,5);
+            EnableReorder(parent,row,n);
         }
         var text=new StackPanel();
         text.Children.Add(Text(name,13,Fg,true));
         var hint=Text(PanelOptions.Hints[n],11.5,Muted,false);hint.Margin=new Thickness(0,2,3,0);hint.ToolTip=PanelOptions.Hints[n];text.Children.Add(hint);
-        line.Children.Add(text);parent.Children.Add(line);
+        line.Children.Add(text);parent.Children.Add(row);
     }
     TextBlock Caption(string s){
         var t=Text(s,11,Accent,true);t.Margin=new Thickness(3,11,0,2);return t;
@@ -72,7 +196,7 @@ partial class PanelWindow {
     }
     void ConnectCodex(){
         string note="Connect Agent Monitor to Codex for live approvals and turn changes?\n\nThis adds command hooks to your user .codex\\hooks.json and backs up an existing file. Session titles, project paths and short summaries may be stored locally. Review the new hooks in Codex before using them.";
-        if(MessageBox.Show(this,note,"Connect Codex",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
+        if(MessageBox.Show(settingsWindow??this,note,"Connect Codex",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
         try {
             string path=Path.Combine(data,"bin","agent-monitor.exe");
             using(var hash=SHA256.Create())using(var f=File.OpenRead(path)){
@@ -85,27 +209,45 @@ partial class PanelWindow {
                 if(!p.WaitForExit(5000)||p.ExitCode!=0||!HooksPresent())throw new IOException("Check Agent Monitor's app.log before trying again.");
             }
             BuildView();
-            MessageBox.Show(this,"Review the Agent Monitor hooks in Codex Settings, then start a new thread.","Codex hooks added");
-        } catch(Exception ex){ MessageBox.Show(this,ex.Message,"Could not confirm connection"); }
+            MessageBox.Show(settingsWindow??this,"Review the Agent Monitor hooks in Codex Settings, then start a new thread.","Codex hooks added");
+        } catch(Exception ex){ MessageBox.Show(settingsWindow??this,ex.Message,"Could not confirm connection"); }
     }
     StackPanel Editor(){
-        var p=new StackPanel{Margin=new Thickness(12,3,12,6)};
-        p.Children.Add(Segments(new[]{"Widgets","Display","Agents"},tab,i=>{tab=i;BuildView();}));
+        var p=new StackPanel{Margin=new Thickness(13,0,13,8)};
         if(tab==0){
-            p.Children.Add(Caption("ON YOUR PANEL"));
-            foreach(int n in opt.Order)WidgetLine(p,n);
+            var active=new DockPanel();
+            if(opt.Order.Count>1){
+                var help=Text("Drag rows to reorder",11,Muted,false);
+                help.Margin=new Thickness(0,11,5,2);
+                Right(active,help);
+            }
+            active.Children.Add(Caption("ON YOUR PANEL"));
+            p.Children.Add(active);
+            var rows=new StackPanel();
+            foreach(int n in opt.Order)WidgetLine(rows,n);
+            p.Children.Add(rows);
+            if(opt.Has(0) || opt.Has(1))p.Children.Add(Caption("WHEN EMPTY"));
+            if(opt.Has(1))Switch(p,"Hide Waiting on you when empty",opt.HideEmptyWaiting,on=>opt.HideEmptyWaiting=on);
+            foreach(int n in opt.Order){
+                if(!PanelOptions.CanAutoCollapse(n) || (n==1 && opt.HideEmptyWaiting))continue;
+                Switch(p,"Collapse "+PanelOptions.Names[n],opt.AutoCollapse.Contains(n),on=>{
+                    opt.Folded.Remove(n);
+                    if(on)opt.AutoCollapse.Add(n);
+                    else opt.AutoCollapse.Remove(n);
+                });
+            }
             if(opt.Order.Count<PanelOptions.Names.Length){
                 p.Children.Add(Caption("ADD WIDGETS"));
                 for(int i=0;i<PanelOptions.Names.Length;i++)if(!opt.Has(i))WidgetLine(p,i);
             }
         }else if(tab==1){
+            p.Children.Add(Caption("LAYOUT"));
             Choose(p,"Appearance",new[]{"Dark","Light"},opt.Theme,i=>opt.Theme=i);
-            Choose(p,"Panel width",new[]{"Narrow","Regular","Wide"},opt.Width,i=>opt.Width=i);
+            DisplayRow(p,"Accent color",AccentPicker());
             Choose(p,"Session layout",new[]{"List","Compact","Cards"},opt.Style,i=>opt.Style=i);
             Choose(p,"Sessions to show",new[]{"3","6","12","All"},opt.Rows,i=>{opt.Rows=i;expanded=false;});
-            Choose(p,"Limit gauges",new[]{"Bars","Detailed","Rings"},opt.Limits,i=>opt.Limits=i);
-            p.Children.Add(Space(5));
-            Switch(p,"Always on top",opt.OnTop,b=>opt.OnTop=b);
+            Choose(p,"Limit gauges",new[]{"Detailed","Rings"},opt.Limits-1,i=>opt.Limits=i+1);
+            p.Children.Add(Caption("PREFERENCES"));
             Switch(p,"Show session titles",opt.Titles,b=>opt.Titles=b);
             Switch(p,"Show current action",opt.Details,b=>opt.Details=b);
             Switch(p,"Show finished turns in Sessions",opt.Finished,b=>opt.Finished=b);
@@ -134,16 +276,13 @@ partial class PanelWindow {
                 else p.Children.Add(Para("Local status may lag. For approval alerts, run Setup.cmd in your copy of the project and review the hooks in Codex settings.",12.5,Muted));
             }
             p.Children.Add(Caption("USAGE DATA"));
-            p.Children.Add(Para("Limits come from saved Agent Monitor or Codex data. If percentages are missing, the latest local token counts appear in Usage limits unless you already have Token usage on your panel.",12.5,Muted));
+            if(opt.Agent!=1 && reader.DefaultClaudeHome){
+                Switch(p,"Read Claude Desktop usage",opt.DesktopMeters,b=>opt.DesktopMeters=b);
+                p.Children.Add(Para("Open the usage circle in Claude’s sidebar to update both meters. The panel remembers percentages and reset times on this PC.",12.5,Muted));
+            }
+            p.Children.Add(Para("Limits also come from local Agent Monitor or Codex data. Token usage is a separate widget.",12.5,Muted));
             p.Children.Add(Space(8));
         }
-        p.Children.Add(Space(6));
-        var bottom=new DockPanel();
-        var done=Word("Done","Close settings",()=>{editing=false;BuildView();Save();},true);done.Width=70;Right(bottom,done);
-        var reset=Word("Reset layout","Restore original widgets and appearance",()=>{
-            int agent=opt.Agent;opt=new PanelOptions{Agent=agent};expanded=false;Change();
-        },false);
-        reset.HorizontalAlignment=HorizontalAlignment.Left;bottom.Children.Add(reset);p.Children.Add(bottom);
         return p;
     }
 }

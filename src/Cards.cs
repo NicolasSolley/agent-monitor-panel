@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -7,8 +6,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using System.Windows.Threading;
-using Brush=System.Windows.Media.Brush;
 using Shape=System.Windows.Shapes.Path;
 
 partial class PanelWindow {
@@ -23,25 +20,29 @@ partial class PanelWindow {
         if(s>=3600)return left.Hours+"h "+left.Minutes+"m";
         return Math.Ceiling(s/60)+"m";
     }
+    void SessionMetadata(DockPanel line,Row r){
+        Right(line,ClockText(r.at));
+        if(r.state=="unavailable")return;
+        var provider=Text(r.source,11,AgentColor(r.source),true);
+        provider.Margin=new Thickness(3,0,9,0);
+        Right(line,provider);
+    }
     Border Session(Row r,bool compact) {
         string name=opt.Titles&&r.title.Length>0?r.title:r.source;
         var wrap=new StackPanel();
-        var line=new DockPanel {LastChildFill=true};
         var chevron=Symbol("M0 0 L5 5 0 10",Muted,1.45);chevron.Margin=new Thickness(9,0,3,0);
-        Right(line,chevron);Right(line,ClockText(r.at));
-        if(opt.Agent==2){
-            var provider=Text(r.source,11,AgentColor(r.source),true);
-            provider.Margin=new Thickness(3,0,9,0);Right(line,provider);
-        }
-        line.Children.Add(StatusMark(r));
         var status=Text(r.label,compact?13:16,Ink(r),true);
         status.ToolTip=r.state=="yourTurn"?"Latest turn finished. No background tasks reported.":r.detail.Length>0?r.detail:r.label;
+        var line=new DockPanel {LastChildFill=true};
+        Right(line,chevron);
+        SessionMetadata(line,r);
+        line.Children.Add(StatusMark(r));
         if(compact&&opt.Titles&&opt.Agent!=2&&r.title.Length>0){
             var desc=Text("  "+name,11.5,Muted,false);desc.Margin=new Thickness(0,0,6,0);
             LeftOf(line,status);line.Children.Add(desc);
         } else line.Children.Add(status);
         wrap.Children.Add(line);
-        if(!compact && opt.Titles) {
+        if(!compact && opt.Titles && r.title.Length>0) {
             var sessionTitle=Text(name,13.5,Fg,true);
             sessionTitle.Margin=new Thickness(29,4,0,0);wrap.Children.Add(sessionTitle);
         }
@@ -51,7 +52,8 @@ partial class PanelWindow {
         }
         var row=Btn(wrap,"Open in "+(r.agent=="codex"?"Codex":"Claude Desktop"),()=>Open(r));
         row.Width=Double.NaN;row.Height=Double.NaN;row.Margin=new Thickness(6,0,6,opt.Style==2?6:2);
-        row.Padding=new Thickness(9,compact?5:10,9,compact?5:10);row.CornerRadius=new CornerRadius(9);
+        double pad=compact?5:10;
+        row.Padding=new Thickness(9,pad,9,pad);row.CornerRadius=new CornerRadius(9);
         var natural=r.blocked?Paint(Light?"#FCEBDD":"#392D24"):opt.Style==2?Paint(Surface):Brushes.Transparent;
         row.Background=natural;row.MouseLeave+=(s,e)=>row.Background=natural;
         System.Windows.Automation.AutomationProperties.SetName(row,r.label+" "+name+". Open session");
@@ -60,14 +62,15 @@ partial class PanelWindow {
     void SessionList(StackPanel parent,List<Row> show,bool waiting,int blockedCount){
         if(show.Count==0){
             var blank=new StackPanel{Margin=new Thickness(16,7,12,10)};
-            blank.Children.Add(Text(waiting?"Nothing needs you right now":current.rows.Count>0?"No active turns":"No active sessions",14.5,Fg,true));
+            string empty=waiting?"Nothing needs you right now":blockedCount>0?"No other active sessions":current.rows.Count>0?"No active turns":"No active sessions";
+            blank.Children.Add(Text(empty,14.5,Fg,true));
             if(!waiting&&current.rows.Count==0) {
                 var msg=Para(opt.Agent==0?"Start a local Code task in Claude Desktop.":opt.Agent==1?"Start a Codex task or check Agents in settings.":"Start a local Claude Code or Codex task.",12,Muted);
                 msg.Margin=new Thickness(0,5,0,0);blank.Children.Add(msg);
             }
             parent.Children.Add(blank);return;
         }
-        int cap=Math.Max(opt.Cap,blockedCount);
+        int cap=Math.Max(opt.Cap,show.Count(r=>r.blocked));
         foreach(var row in show.Take(expanded?show.Count:cap))parent.Children.Add(Session(row,opt.Style==1));
         if(show.Count>cap){
             parent.Children.Add(Word(expanded?"Show fewer":"Show all "+show.Count+" sessions","Toggle session list",()=>{expanded=!expanded;last=null;Render();},false));
@@ -88,86 +91,102 @@ partial class PanelWindow {
     void Hint(StackPanel p,string text){
         var t=Para(text,12,Muted);t.Margin=new Thickness(0,3,0,5);p.Children.Add(t);
     }
-    void Label(StackPanel p,string name,double at){
+    void Label(StackPanel p,string name,double at=0){
         var top=new DockPanel{Margin=new Thickness(0,3,0,5)};
         if(at>0)Right(top,ClockText(at));
         top.Children.Add(new Ellipse{Width=7,Height=7,Fill=Paint(AgentColor(name)),Margin=new Thickness(0,0,7,0)});
         top.Children.Add(Text(name,13,Fg,true));p.Children.Add(top);
     }
-    string BarColor(string name,double pct){
-        return pct>=90?(Light?"#CB3037":"#FC7771"):pct>=75?(Light?"#AA5A02":"#FFB250"):AgentColor(name);
-    }
-    Grid Track(Meter m,string name){
-        var track=new Grid{Height=13,Margin=new Thickness(0,3,0,1)};
-        track.Children.Add(new Border{Height=7,CornerRadius=new CornerRadius(4),Background=Paint(Rule)});
-        var fill=new Border{Height=7,HorizontalAlignment=HorizontalAlignment.Left,CornerRadius=new CornerRadius(4),Background=Paint(BarColor(name,m.percent))};
-        var tick=new Border{Width=2,Height=12,Background=Paint(Fg),CornerRadius=new CornerRadius(1),HorizontalAlignment=HorizontalAlignment.Left};
-        track.Children.Add(fill);track.Children.Add(tick);
-        track.SizeChanged+=(s,e)=>{fill.Width=Math.Max(0,e.NewSize.Width*m.percent/100);tick.Margin=new Thickness(Math.Max(0,(e.NewSize.Width-2)*m.Pace),0,0,0);};
-        track.ToolTip=Math.Round(m.percent)+"% used   ·   "+Math.Round(m.Pace*100)+"% of time elapsed";
+    Grid Track(Meter m){
+        const double h=7;
+        var track=new Grid{Height=14,Margin=new Thickness(0,1,0,1)};
+        track.Children.Add(new Border{Height=h,CornerRadius=new CornerRadius(h/2),Background=Paint(Rule)});
+        if(m==null)return track;
+        var fill=new Border{Height=h,HorizontalAlignment=HorizontalAlignment.Left,CornerRadius=new CornerRadius(h/2),Background=Paint(m.Color(Light))};
+        track.Children.Add(fill);
+        track.SizeChanged+=(s,e)=>fill.Width=e.NewSize.Width*m.percent/100;
         return track;
     }
-    FrameworkElement Ring(Meter m,string name) {
+    FrameworkElement Ring(Meter m) {
         var wrap=new Grid{Width=56,Height=56,Margin=new Thickness(0,4,0,3)};
         wrap.Children.Add(new Ellipse{Stroke=Paint(Rule),StrokeThickness=5,Width=52,Height=52});
-        if(m.percent>=99.99)wrap.Children.Add(new Ellipse{Stroke=Paint(BarColor(name,m.percent)),StrokeThickness=5,Width=52,Height=52});
-        else if(m.percent>0){
+        if(m!=null && m.percent>=99.99)wrap.Children.Add(new Ellipse{Stroke=Paint(m.Color(Light)),StrokeThickness=5,Width=52,Height=52});
+        else if(m!=null && m.percent>0){
             double rad=m.percent*Math.PI/50;
             var geometry=new StreamGeometry();
             using(var g=geometry.Open()){
                 g.BeginFigure(new Point(28,4.5),false,false);
                 g.ArcTo(new Point(28+23.5*Math.Sin(rad),28-23.5*Math.Cos(rad)),new Size(23.5,23.5),0,m.percent>50,SweepDirection.Clockwise,true,false);
             }
-            wrap.Children.Add(new Shape{Data=geometry,StrokeThickness=5,Stroke=Paint(BarColor(name,m.percent)),StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round});
+            wrap.Children.Add(new Shape{Data=geometry,StrokeThickness=5,Stroke=Paint(m.Color(Light)),StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round});
         }
-        var n=Text(Math.Round(m.percent)+"%",13,Fg,true);n.HorizontalAlignment=HorizontalAlignment.Center;wrap.Children.Add(n);
+        var n=Text(m==null?"—":m.DisplayPercent+"%",13,m==null?Muted:Fg,true);n.HorizontalAlignment=HorizontalAlignment.Center;wrap.Children.Add(n);
         return wrap;
     }
-    void Limits(StackPanel p,Account a){
-        if(a.limits.Count==0){
-            string fallback=opt.LimitFallback(a);
-            Label(p,a.name,fallback.Length>0?a.tokens.at:0);
-            if(fallback.Length>0){
-                var sample=Para(fallback,12,Fg);sample.Margin=new Thickness(0,0,0,3);p.Children.Add(sample);
-            }
-            Hint(p,"Limit percentages unavailable."+(a.tokens!=null&&opt.Has(5)?" See Token usage.":""));
+    DockPanel ResetTime(string remaining){
+        var row=new DockPanel{VerticalAlignment=VerticalAlignment.Center};
+        var clock=new Grid{Width=11,Height=11,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,5,0)};
+        clock.Children.Add(new Ellipse{Stroke=Paint(Muted),StrokeThickness=1});
+        clock.Children.Add(new Shape{Data=Geometry.Parse("M5.5,2.4 L5.5,5.5 8,6.8"),Stroke=Paint(Muted),StrokeThickness=1,StrokeEndLineCap=PenLineCap.Round});
+        LeftOf(row,clock);
+        row.Children.Add(Text("Resets in "+remaining,11,Muted,false));
+        return row;
+    }
+    void UsageWindow(StackPanel cell,string name,string period,Meter m){
+        string used=m==null?"—":m.DisplayPercent+"%";
+        string left=m==null?"—":TimeLeft(m.reset-MonitorData.Now);
+        string description=name+" · "+period+" · "+(m==null?"Usage unavailable":
+            used+" used · Resets in "+left);
+        cell.Background=Brushes.Transparent;
+        cell.ToolTip=description;
+        System.Windows.Automation.AutomationProperties.SetName(cell,description);
+        if(opt.Limits==2){
+            cell.HorizontalAlignment=HorizontalAlignment.Center;
+            cell.Children.Add(Ring(m));
+            var label=Text(period,12,Fg,true);label.HorizontalAlignment=HorizontalAlignment.Center;cell.Children.Add(label);
+            var reset=Text(m==null?"—":"Resets in "+left,11,Muted,false);
+            reset.HorizontalAlignment=HorizontalAlignment.Center;cell.Children.Add(reset);
             return;
         }
-        double captured=a.limits.Min(x=>x.at);
-        Label(p,a.name,captured);
-        if(MonitorData.Now-captured>900)Hint(p,"Saved limits may be out of date.");
-        var box=new UniformGrid{Columns=opt.Limits==1?1:a.limits.Count,Margin=new Thickness(-4,0,-4,0)};
-        foreach(var m in a.limits){
-            var col=new StackPanel{Margin=new Thickness(4,0,4,6)};box.Children.Add(col);
-            string reset=TimeLeft(m.reset-MonitorData.Now);
-            if(opt.Limits==2) {
-                col.HorizontalAlignment=HorizontalAlignment.Center;
-                col.Children.Add(Ring(m,a.name));
-                var t=Text(m.Label,12,Fg,true);t.HorizontalAlignment=HorizontalAlignment.Center;col.Children.Add(t);
-                var countdown=Text("Resets in "+reset,11,Muted,false);countdown.HorizontalAlignment=HorizontalAlignment.Center;col.Children.Add(countdown);
-            }else{
-                bool big=opt.Limits==1;
-                var line=new DockPanel();
-                var percent=Text(Math.Round(m.percent)+"%",big?22:13,Fg,true);
-                var label=Text(m.Label,12,Muted,true);
-                if(big){
-                    Right(line,Text("Resets in "+reset,11,Muted,false));LeftOf(line,percent);label.Margin=new Thickness(6,4,0,0);
-                }else Right(line,percent);
-                line.Children.Add(label);col.Children.Add(line);col.Children.Add(Track(m,a.name));
-                if(!big)col.Children.Add(Text("Resets in "+reset,11,Muted,false));
-                else {
-                    double fraction=m.Pace;
-                    var pace=Text(Math.Round(fraction*100)+"% of time elapsed",11,Muted,false);
-                    if(m.percent>=100){pace.Text="Limit reached";pace.Foreground=Paint(BarColor(a.name,100));}
-                    else if(fraction>.01 && m.percent>fraction*100+5 && MonitorData.Now-m.at<600){
-                        double left=m.minutes*60*fraction*(100-m.percent)/m.percent;
-                        pace.Text="At this pace, about "+TimeLeft(left)+" left";pace.Foreground=Paint(Ink(new Row{state="approval"}));
-                    }
-                    col.Children.Add(pace);
-                }
+        var line=new DockPanel();
+        var percent=Text(used,14,m==null?Muted:Fg,true);percent.FontWeight=FontWeights.Bold;
+        Right(line,percent);
+        line.Children.Add(Text(period,13,Fg,true));
+        cell.Children.Add(line);
+        cell.Children.Add(Track(m));
+        if(m!=null)cell.Children.Add(ResetTime(left));
+    }
+    void UsageLimits(StackPanel p,List<Account> accounts){
+        if(accounts.Count==0)return;
+        bool splitAgents=opt.Limits==1 && accounts.Count>1;
+        double now=MonitorData.Now;
+        var providers=new UniformGrid{Columns=splitAgents?accounts.Count:1};
+        p.Children.Add(providers);
+        foreach(var account in accounts){
+            bool first=account==accounts[0],lastProvider=account==accounts.Last();
+            var col=new StackPanel();
+            var frame=new Border{Child=col,BorderBrush=Paint(Rule),
+                BorderThickness=new Thickness(splitAgents&&!first?1:0,0,0,0),
+                Padding=new Thickness(splitAgents&&!first?10:0,0,splitAgents&&!lastProvider?10:0,0),
+                Margin=new Thickness(0,0,0,!splitAgents&&!lastProvider?8:3)};
+            providers.Children.Add(frame);
+            var windows=account.limits.Where(m=>m.reset>now).OrderBy(m=>m.minutes).ToList();
+            Label(col,account.name);
+            if(windows.Count==0){
+                Hint(col,account.name=="Claude" && opt.DesktopMeters && reader.DefaultClaudeHome
+                    ?"Open the usage circle in Claude’s sidebar to refresh limits."
+                    :"Waiting for usage data.");
+                continue;
+            }
+            var grid=new UniformGrid{Columns=splitAgents?1:Math.Min(2,windows.Count),Margin=new Thickness(-5,0,-5,0)};
+            col.Children.Add(grid);
+            // Providers and plans may report different sets of active windows.
+            foreach(var meter in windows){
+                var cell=new StackPanel{Margin=new Thickness(5,grid.Children.Count>=grid.Columns?6:0,5,0)};
+                grid.Children.Add(cell);
+                UsageWindow(cell,account.name,meter.minutes==300?"5h":meter.Label,meter);
             }
         }
-        p.Children.Add(box);
     }
     void History(StackPanel p,Account a){
         int period=a.series.Keys.OrderBy(x=>x).FirstOrDefault();
@@ -221,26 +240,42 @@ partial class PanelWindow {
         p.Children.Add(values);
         var small=Text("Last sample"+(t.model.Length>0?"   ·   "+t.model:""),11,Muted,false);small.Margin=new Thickness(0,5,0,3);p.Children.Add(small);
     }
+    readonly WidgetFolds widgetFolds=new WidgetFolds();
+    static string UsageKey(Account a,double now){
+        // A provider may revise one window while the latest timestamp stays unchanged.
+        string windows=String.Join("|",a.limits.Where(m=>m.reset>now)
+            .Select(m=>String.Join(":",m.minutes,m.percent,m.reset,m.at)));
+        return String.Join("/",a.name,a.tokens==null?0:a.tokens.at,a.recent.Count,a.series.Count,windows);
+    }
     void Render(){
         var rows=current.rows;
-        string key=String.Join("\t",rows.Select(r=>r.key))+"@"+Math.Floor(MonitorData.Now/30)+String.Join(",",current.accounts.Select(a=>a.name+":"+(a.tokens==null?0:a.tokens.at)+":"+a.limits.Select(m=>m.at).DefaultIfEmpty(0).Max()+":"+a.series.Count));
+        double now=MonitorData.Now;
+        string key=String.Join("\t",rows.Select(r=>r.key))+"@"+Math.Floor(now/30)+"@"+recent.Count+
+            "@"+String.Join(";",current.accounts.Select(a=>UsageKey(a,now)));
         if(last!=key){
             bool attention=last!=null&&rows.Count>0&&rows[0].blocked && !last.Contains(rows[0].key);
             last=key;list.Children.Clear();times.Clear();
             var sessions=new SessionLists(opt,rows);
-            title.Text=sessions.HeadingCount>1?opt.Heading+"   ·   "+sessions.HeadingCount:opt.Heading;
-            foreach(int n in opt.Order){
+            var activity=opt.Has(0)||opt.Has(1) ? recent.Where(r=>!r.blocked).ToList() : recent;
+            foreach(int n in sessions.DisplayOrder(opt)){
+                // Observe the empty state to clear temporary folds before the next request.
+                bool folded=widgetFolds.IsFolded(n,opt,sessions);
+                if(n==1 && opt.HideEmptyWaiting && sessions.Waiting.Count==0)continue;
                 if(list.Children.Count>0)list.Children.Add(Divider());
-                bool folded=opt.Folded.Contains(n);
                 var items=n==0?sessions.Sessions:n==1?sessions.Waiting:null;
-                if(n!=0||opt.Order.Count>1||folded){
+                if(n!=0||opt.Order.Count>1||sessions.Waiting.Count>0||folded||opt.Automatic(n)){
                     var head=new DockPanel{Margin=new Thickness(3,0,5,0)};
                     var arrow=Symbol(folded?"M0,0 L4,4 0,8":"M0,0 L4,4 8,0",Muted,1.4);arrow.Margin=new Thickness(6,0,0,0);Right(head,arrow);
-                    if(items!=null)Right(head,Text(items.Count.ToString(),13,sessions.Waiting.Count>0?Ink(new Row{state="error"}):Muted,true));
+                    if(items!=null){
+                        var request=items.FirstOrDefault(r=>r.blocked);
+                        string countInk=request==null?Muted:Ink(request);
+                        Right(head,Text(items.Count.ToString(),13,countInk,true));
+                    }
                     head.Children.Add(Text(PanelOptions.Names[n],13,Fg,true));
                     var h=Cell(head,(folded?"Expand ":"Collapse ")+PanelOptions.Names[n],()=>{
-                        if(folded)opt.Folded.Remove(n);else opt.Folded.Add(n);
-                        opt.Save(data);last=null;Render();
+                        widgetFolds.Toggle(n,opt,folded);
+                        if(!opt.Automatic(n))opt.Save(data);
+                        last=null;Render();
                     },false);
                     h.Margin=new Thickness(7,0,7,1);list.Children.Add(h);
                 }
@@ -248,12 +283,12 @@ partial class PanelWindow {
                 if(items!=null)SessionList(list,items,n==1,sessions.Waiting.Count);
                 else if(n==2)Totals(list,rows,sessions.Waiting.Count);
                 else if(n==6){
-                    if(recent.Count==0){var empty=new StackPanel{Margin=new Thickness(16,0,16,6)};Hint(empty,"New status changes will appear here.");list.Children.Add(empty);}
-                    foreach(var r in recent)list.Children.Add(Session(r,true));
+                    if(activity.Count==0){var empty=new StackPanel{Margin=new Thickness(16,0,16,6)};Hint(empty,"New status changes will appear here.");list.Children.Add(empty);}
+                    foreach(var r in activity)list.Children.Add(Session(r,true));
                 } else {
                     var block=new StackPanel{Margin=new Thickness(16,0,16,7)};
-                    foreach(var account in current.accounts){
-                        if(n==3)Limits(block,account);
+                    if(n==3)UsageLimits(block,current.accounts);
+                    else foreach(var account in current.accounts){
                         if(n==4)History(block,account);
                         if(n==5)Tokens(block,account);
                     }

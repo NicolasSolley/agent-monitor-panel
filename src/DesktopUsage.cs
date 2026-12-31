@@ -1,0 +1,184 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Automation;
+
+// Read only Claude Desktop's own accessibility labels and plan meters. There
+// is no input injection, API login, screenshot capture or token-based estimate.
+internal sealed class DesktopUsage {
+    static readonly CultureInfo English=CultureInfo.GetCultureInfo("en-US");
+    static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
+    readonly List<Meter> readings=new List<Meter>();
+    readonly List<Meter> history=new List<Meter>();
+    double nextCheck;
+    long instance;
+    Task<Reading> pending;
+    sealed class Reading {
+        public long instance;
+        public List<Meter> values=new List<Meter>();
+    }
+    internal static Meter ParseButton(string label,DateTime nowLocal){
+        if(String.IsNullOrEmpty(label) || label.Length>210)return null;
+        var match=Regex.Match(label,@"^Usage:\s*([^:]+):\s*(\d{1,3}(?:\.\d+)?)%\s*,\s*(Resets\s+.+)$",RegexOptions.IgnoreCase);
+        double value;
+        if(!match.Success || !Double.TryParse(match.Groups[2].Value,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out value))return null;
+        return ParseMeter(match.Groups[1].Value,value,match.Groups[3].Value,nowLocal);
+    }
+    internal static Meter ParseMeter(string label,double percent,string resetText,DateTime nowLocal){
+        if(String.IsNullOrWhiteSpace(label)||String.IsNullOrWhiteSpace(resetText)||Double.IsNaN(percent)||percent<0||percent>100)return null;
+        int minutes;
+        if(Regex.IsMatch(label,@"^5[-‑ ]hour limit$",RegexOptions.IgnoreCase))minutes=300;
+        else if(Regex.IsMatch(label,@"^Weekly\s*[·•]\s*all models$",RegexOptions.IgnoreCase))minutes=10080;
+        else return null;
+        var reset=Regex.Match(resetText,@"^Resets\s+(?:(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\s+)?(?:at\s+)?(\d{1,2}:\d{2}(?:\s*[AP]M)?)$",RegexOptions.IgnoreCase);
+        if(!reset.Success)return null;
+        DateTime clock;
+        if(!DateTime.TryParseExact(Regex.Replace(reset.Groups[2].Value,@"\s",""),new[]{"h:mmtt","hh:mmtt","H:mm","HH:mm"},English,DateTimeStyles.NoCurrentDateDefault,out clock))return null;
+        var day=reset.Groups[1].Value;
+        DateTime target=nowLocal.Date+clock.TimeOfDay;
+        if(day.Length>0){
+            int i=Array.FindIndex(English.DateTimeFormat.AbbreviatedDayNames,x=>String.Equals(day,x,StringComparison.OrdinalIgnoreCase));
+            if(i<0)return null;
+            target=target.AddDays((i-(int)nowLocal.DayOfWeek+7)%7);
+            if(target<=nowLocal)target=target.AddDays(7);
+        }else if(target<=nowLocal)target=target.AddDays(1);
+        var at=(nowLocal.ToUniversalTime()-Epoch).TotalSeconds;
+        var end=(target.ToUniversalTime()-Epoch).TotalSeconds;
+        if(end<=at||end-at>minutes*60+60)return null;
+        return new Meter{at=at,reset=end,percent=percent,minutes=minutes};
+    }
+    static Condition IsType(ControlType type){
+        return new PropertyCondition(AutomationElement.ControlTypeProperty,type);
+    }
+    static Condition Named(string name){
+        return new PropertyCondition(AutomationElement.NameProperty,name);
+    }
+    static Reading ReadWindow(IntPtr handle,long key) {
+        var result=new Reading{instance=key};
+        var window=AutomationElement.FromHandle(handle);
+        var now=DateTime.Now;
+        var usage=window.FindFirst(TreeScope.Descendants,Named("Usage limits"));
+        if(usage!=null){
+            string reset="";
+            foreach(AutomationElement e in usage.FindAll(TreeScope.Descendants,Condition.TrueCondition)){
+                var label=e.Current.Name??"";
+                if(label.StartsWith("Resets ",StringComparison.OrdinalIgnoreCase)){reset=label;continue;}
+                if(ParseMeter(label,0,reset,now)==null)continue;
+                object pattern;
+                double percent;
+                if(e.TryGetCurrentPattern(RangeValuePattern.Pattern,out pattern)){
+                    var range=((RangeValuePattern)pattern).Current;
+                    if(range.Maximum<=range.Minimum)continue;
+                    percent=100*(range.Value-range.Minimum)/(range.Maximum-range.Minimum);
+                }else if(e.TryGetCurrentPattern(ValuePattern.Pattern,out pattern)){
+                    if(!double.TryParse(((ValuePattern)pattern).Current.Value.TrimEnd('%'),NumberStyles.Number,CultureInfo.InvariantCulture,out percent))continue;
+                }else continue;
+                var m=ParseMeter(label,percent,reset,now);
+                if(m!=null)result.values.Add(m);
+                reset="";
+            }
+        }
+        if(result.values.Count<2){
+            // The always-present sidebar button can carry one window even when
+            // the complete usage popover isn't open.
+            var sidebars=window.FindAll(TreeScope.Descendants,Named("Sidebar"));
+            foreach(AutomationElement sidebar in sidebars){
+                foreach(AutomationElement button in sidebar.FindAll(TreeScope.Descendants,IsType(ControlType.Button))){
+                    var m=ParseButton(button.Current.Name,now);
+                    if(m==null)continue;
+                    if(!result.values.Any(x=>x.minutes==m.minutes))result.values.Add(m);
+                    return result;
+                }
+            }
+        }
+        return result;
+    }
+    static Reading ReadDesktop(){
+        var result=new Reading();
+        try {
+            using(var current=Process.GetCurrentProcess()){
+                foreach(var process in Process.GetProcessesByName("Claude"))using(process)try{
+                    if(process.SessionId!=current.SessionId)continue;
+                    var handle=process.MainWindowHandle;
+                    if(handle==IntPtr.Zero)continue;
+                    long key=process.StartTime.ToUniversalTime().Ticks;
+                    result.instance=key;
+                    var found=ReadWindow(handle,key);
+                    if(found.values.Count>0)return found;
+                }catch(Exception){}
+            }
+        }catch(Exception){}
+        return result;
+    }
+    // Store only the two measurements, reset and observation times, and the
+    // app start timestamp. Never reuse measurements across desktop restarts.
+    internal sealed class Stored {
+        public long instance;
+        public Meter[] meters;
+    }
+    internal static List<Meter> Load(string root,long key,double now) {
+        var answer=new List<Meter>();
+        try {
+            var file=new FileInfo(Path.Combine(root,"panel-usage.json"));
+            if(key<=0||!file.Exists||file.Length>8192)return answer;
+            var previous=new JavaScriptSerializer().Deserialize<Stored>(File.ReadAllText(file.FullName));
+            if(previous==null||key!=previous.instance||previous.meters==null)return answer;
+            foreach(var m in previous.meters){
+                if(m==null||m.reset<=now||m.at>now+5||m.at<now-86400||m.percent<0||m.percent>100||
+                   (m.minutes!=300&&m.minutes!=10080)||m.reset-m.at>m.minutes*60+60)continue;
+                if(!answer.Any(x=>x.minutes==m.minutes))answer.Add(m);
+            }
+        }catch(Exception){}
+        return answer;
+    }
+    internal static void Save(string root,long key,List<Meter> values){
+        try{
+            Directory.CreateDirectory(root);
+            string file=Path.Combine(root,"panel-usage.json"),temp=file+".tmp";
+            var data=new Stored{instance=key,meters=values.ToArray()};
+            File.WriteAllText(temp,new JavaScriptSerializer().Serialize(data));
+            if(File.Exists(file))File.Replace(temp,file,null);else File.Move(temp,file);
+        }catch(Exception){}
+    }
+    // An unresponsive desktop must never delay session/approval tracking.
+    public void Merge(Board board,string root){
+        var account=board.accounts.FirstOrDefault(x=>x.name=="Claude");
+        if(account==null)return;
+        double now=MonitorData.Now;
+        if(pending!=null && pending.IsCompleted){
+            var found=pending.Status==TaskStatus.RanToCompletion?pending.Result:null;
+            pending=null;
+            if(found!=null && found.instance!=0){
+                if(instance!=found.instance){
+                    instance=found.instance;readings.Clear();history.Clear();readings.AddRange(Load(root,instance,now));
+                }
+                bool save=false;
+                foreach(var value in found.values){
+                    var old=readings.FirstOrDefault(x=>x.minutes==value.minutes);
+                    if(old!=null && old.percent==value.percent && old.reset==value.reset && value.at-old.at<60)continue;
+                    if(old!=null && (old.percent!=value.percent || old.reset!=value.reset ||
+                        !history.Any(x=>x.minutes==value.minutes && old.at-x.at<300)))history.Add(old);
+                    readings.RemoveAll(x=>x.minutes==value.minutes);
+                    readings.Add(value);save=true;
+                }
+                if(save)Save(root,instance,readings);
+            }
+        }
+        if(pending==null && now>=nextCheck){
+            nextCheck=now+3;
+            pending=Task.Run(()=>ReadDesktop());
+        }
+        readings.RemoveAll(m=>m.reset<=now||m.at<now-86400);
+        history.RemoveAll(m=>m.at<now-86400);
+        if(history.Count>720)history.RemoveRange(0,history.Count-720);
+        foreach(var m in history)account.Add(m.percent,m.minutes,m.reset,m.at,true);
+        foreach(var m in readings)account.Add(m.percent,m.minutes,m.reset,m.at);
+        account.limits=account.limits.OrderBy(m=>m.minutes).ToList();
+    }
+}
