@@ -102,6 +102,7 @@ partial class PanelWindow {
             settingsWindow=null;
             settingsGlass=null;
             UpdateSettingsButton();
+            UpdateBar();
         };
         RefreshSettings();
         side.Show();

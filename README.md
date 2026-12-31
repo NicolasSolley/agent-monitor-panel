@@ -17,7 +17,7 @@ Open **AgentMonitorSetup.exe** and click **Install & open**. Start a local task 
 
 ## Monitor multiple AI agents
 
-Pin the panel in a corner and minimize your coding apps. Follow one agent or both, see which sessions are still running, and spot finished tasks without switching windows.
+Pin the panel in a corner and minimize your coding apps. Follow one agent or both without switching windows. Turn on **Settings → Display → Collapse between updates** to keep just a small arrow on screen until a session changes.
 
 <p align="center">
   <img src="docs/desktop-1080p.png" width="838" alt="A 326-pixel-wide panel pinned near the upper right of a simulated 1920 by 1080 desktop while someone writes launch notes.">

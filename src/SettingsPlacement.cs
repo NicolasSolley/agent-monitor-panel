@@ -4,6 +4,7 @@ using System.Windows;
 internal static class SettingsPlacement {
     const double Gap = 10, Inset = 6, Width = 384, MinimumWidth = 320, MinimumHeight = 200;
     public const double PanelMinWidth=326, PanelMinHeight=104;
+    public const double TabWidth=56, TabHeight=32;
 
     static double Clamp(double value, double min, double max) {
         return Math.Max(min, Math.Min(value, max));
@@ -15,6 +16,12 @@ internal static class SettingsPlacement {
         double height = Math.Min(panel.Height, area.Height);
         return new Rect(Clamp(panel.Left, area.Left, area.Right - width),
                         Clamp(panel.Top, area.Top, area.Bottom - height), width, height);
+    }
+
+    // Keep the nearer horizontal edge fixed when switching to or from the tab.
+    public static Point ResizeOrigin(Rect from,Size size,Rect area){
+        double left=from.Left+from.Width/2>area.Left+area.Width/2?from.Right-size.Width:from.Left;
+        return Within(new Rect(new Point(left,from.Top),size),area).TopLeft;
     }
 
     // A negative direction pulls the near edge. The opposite edge stays anchored.

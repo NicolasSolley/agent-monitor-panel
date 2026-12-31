@@ -287,6 +287,7 @@ partial class PanelWindow {
         return String.Join("/",a.name,a.tokens==null?0:a.tokens.at,a.recent.Count,a.series.Count,a.fiveHourSeen,windows);
     }
     void Render(){
+        if(isMini)return;
         var rows=current.rows.Where(opt.ShowRow).ToList();
         double now=MonitorData.Now;
         string key=String.Join("\t",rows.Select(r=>r.key))+"@"+Math.Floor(now/30)+"@"+recent.Count+

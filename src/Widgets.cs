@@ -15,6 +15,7 @@ internal class PanelOptions {
     public bool DesktopMeters=true;
     public bool FrostedGlass=false,SquareCorners=false,HideWindowBorders=false;
     public bool HideWidgetTitles=false;
+    public bool CollapseBetweenUpdates=false;
     public bool ShowActivityAge=false;
     // Zero keeps the original width or lets the panel follow its content height.
     public int CustomWidth, CustomHeight, HiddenTitlesHeight;
@@ -123,6 +124,49 @@ internal class PanelOptions {
             if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
             return true;
         } catch {return false;}
+    }
+}
+// This is independent of the fold state of individual widgets. Only status
+// transitions matter here, never the redraws for timers, tool logs or meters.
+internal sealed class PanelFold {
+    public const long ShowMilliseconds=10000;
+    Dictionary<(string agent,string id),(string state,double at)> previous=new(),next=new();
+    int agent=-1;
+    bool automatic,manualOpen,manualClosed;
+    long showUntil;
+    public bool NeedsAttention {get;private set;}
+
+    public void SetManual(bool collapse){
+        manualOpen=!collapse;
+        manualClosed=collapse;
+    }
+    public bool ShouldCollapse(PanelOptions options,IEnumerable<Row> rows,long now){
+        bool baseline=agent!=options.Agent || automatic!=options.CollapseBetweenUpdates;
+        if(baseline){
+            agent=options.Agent;
+            automatic=options.CollapseBetweenUpdates;
+            manualOpen=manualClosed=false;
+            showUntil=0;
+        }
+        bool changed=false;
+        NeedsAttention=false;
+        next.Clear();
+        foreach(var row in rows){
+            if(!options.ShowRow(row))continue;
+            bool pending=row.blocked || row.state=="unavailable";
+            NeedsAttention|=pending;
+            var key=(row.agent,row.id);
+            // Consecutive questions and short turns can share a state across polls.
+            var status=(row.state,pending || row.state=="yourTurn"?row.at:0);
+            if(!baseline && (!previous.TryGetValue(key,out var old) || old!=status))changed=true;
+            next[key]=status;
+        }
+        (previous,next)=(next,previous);
+        if(changed){
+            manualClosed=false;
+            showUntil=now+ShowMilliseconds;
+        }
+        return manualClosed || (automatic && !manualOpen && !NeedsAttention && now>=showUntil);
     }
 }
 internal enum WidgetView { Hidden, Collapsed, Expanded, ContentOnly }

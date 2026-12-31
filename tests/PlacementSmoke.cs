@@ -32,6 +32,22 @@ public static class PlacementSmoke {
             throw new InvalidOperationException("In-bounds positions must not snap, and growth must clear the taskbar");
         Console.WriteLine("PASS  Moving and growing respect the taskbar, exact corners and settings placement");
         var secondary = new Rect(-1600, -900, 1600, 852);
+        var tab=new Size(SettingsPlacement.TabWidth,SettingsPlacement.TabHeight);
+        foreach (var area in new[]{screen,work,secondary}) {
+            var size=new Size(326,257);
+            foreach (double x in new[]{area.Left,area.Right-size.Width}) {
+                var normal=new Rect(new Point(x,area.Top+50),size);
+                var mini=new Rect(SettingsPlacement.ResizeOrigin(normal,tab,area),tab);
+                if (SettingsPlacement.ResizeOrigin(mini,size,area)!=normal.TopLeft ||
+                    !area.Contains(mini) || normal.Top!=mini.Top)
+                    throw new InvalidOperationException("A tab round trip should preserve the panel position");
+            }
+            var bottomRight=new Rect(area.Right-tab.Width,area.Bottom-tab.Height,tab.Width,tab.Height);
+            var full=new Rect(SettingsPlacement.ResizeOrigin(bottomRight,size,area),size);
+            if (full.BottomRight!=area.BottomRight)
+                throw new InvalidOperationException("Expanding at the taskbar must keep the whole panel visible");
+        }
+        Console.WriteLine("PASS  The tab anchors to the closer edge and expands inside each work area");
         if (SettingsPlacement.Within(start, secondary) != new Rect(-326, -348, 326, 300) ||
             SettingsPlacement.Within(new Rect(-1500, -820, 326, 300), work) != new Rect(48, 30, 326, 300) ||
             SettingsPlacement.Within(new Rect(400, 500, 1920, 1080), secondary) != secondary)

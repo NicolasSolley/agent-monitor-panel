@@ -122,7 +122,11 @@ To recreate the examples, select **Both** in **Agents**. Arrange **Waiting on yo
   <img src="agents.png" width="47%" align="middle" alt="Agent selection, local session information and optional Codex alerts">
 </p>
 
-**Display** controls the theme, accent color, sounds, borders and corner shape. **Frosted glass** needs Windows 11 with transparency effects enabled. High contrast keeps the background solid.
+**Display → Collapse between updates** shrinks the panel to a draggable arrow. New sessions and status changes appear for 10 seconds. Questions, approvals and errors stay visible until resolved or manually collapsed. Timer and usage refreshes leave the panel tucked away.
+
+Click the arrow to keep the panel open. Click the up arrow beside the gear to tuck it away until the next update. Both buttons work with Enter or Space.
+
+**Display** also controls the theme, accent color, sounds, borders and corner shape. **Frosted glass** needs Windows 11 with transparency effects enabled. High contrast keeps the background solid.
 
 Drag the top bar to move the panel. It stays within the work area until the pointer reaches another monitor. Drag an edge or corner to resize, or double-click one to restore the starting size. The panel grows to fit new content and scrolls when it reaches the screen height.
 

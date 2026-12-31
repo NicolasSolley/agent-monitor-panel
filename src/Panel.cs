@@ -156,16 +156,17 @@ partial class PanelWindow : Window {
             if(recent.Count>5)recent.RemoveRange(5,recent.Count-5);
             primed=true;
             if(alert&&opt.Sounds)System.Media.SystemSounds.Asterisk.Play();
-            current=next;Render();
+            current=next;UpdateBar();Render();
         }catch(Exception){
-            current=new Board();current.rows.Add(new Row{state="unavailable",title="Retrying the local connection"});Render();
+            current=new Board();current.rows.Add(new Row{state="unavailable",title="Retrying the local connection"});UpdateBar();Render();
         }finally{reading=false;}
     }
     void Save(){
         try {
             Directory.CreateDirectory(data);
+            var position=isMini?ExpandedPosition(PanelWorkArea()):new Point(Left,Top);
             File.WriteAllLines(P.Combine(data,"panel-position.txt"),new[]{
-                Left.ToString("R",CultureInfo.InvariantCulture),Top.ToString("R",CultureInfo.InvariantCulture)});
+                position.X.ToString("R",CultureInfo.InvariantCulture),position.Y.ToString("R",CultureInfo.InvariantCulture)});
         }catch{}
     }
     void Place() {
@@ -208,7 +209,7 @@ partial class PanelWindow : Window {
         return new IntPtr(1);
     }
     void KeepPanelOnScreen(){
-        if(!IsLoaded || resizeDrag!=null || WindowState!=WindowState.Normal)return;
+        if(!IsLoaded || swappingBar || resizeDrag!=null || WindowState!=WindowState.Normal)return;
         var area=PanelWorkArea();
         if(MaxWidth!=area.Width || MaxHeight!=area.Height)ApplyPanelSize(area);
         var rect=SettingsPlacement.Within(new Rect(Left,Top,Width,ActualHeight),area);
@@ -234,6 +235,7 @@ partial class PanelWindow : Window {
         return source.CompositionTarget.TransformFromDevice.Transform(PointToScreen(Mouse.GetPosition(this)));
     }
     void FitPanelContent(Rect area){
+        if(isMini)return;
         MinWidth=Math.Min(SettingsPlacement.PanelMinWidth,area.Width);
         MaxWidth=area.Width;
         bool screenChanged=MaxHeight!=area.Height;
@@ -253,6 +255,14 @@ partial class PanelWindow : Window {
         }
     }
     void ApplyPanelSize(Rect area){
+        if(isMini){
+            MinWidth=MinHeight=0;
+            MaxWidth=area.Width;MaxHeight=area.Height;
+            SizeToContent=SizeToContent.Manual;
+            Width=Math.Min(SettingsPlacement.TabWidth,area.Width);
+            Height=Math.Min(SettingsPlacement.TabHeight,area.Height);
+            return;
+        }
         FitPanelContent(area);
         Width=Math.Min(Math.Max(MinWidth,opt.Pixels),area.Width);
         bool manual=opt.PreferredHeight>0;
@@ -285,6 +295,7 @@ partial class PanelWindow : Window {
             Left=d.Start.Left;Top=d.Start.Top;
             ApplyPanelSize(d.Area);
         }else{
+            tabOrigin=null;
             if(d.X!=0 && Width!=d.Start.Width)opt.CustomWidth=(int)Math.Round(Width);
             if(d.PreferredHeight>0)opt.RememberHeight((int)Math.Round(d.PreferredHeight));
             SavePreferences();Save();
@@ -387,7 +398,7 @@ partial class PanelWindow : Window {
         container=new DockPanel();
         Title="Agent Monitor — "+(opt.Agent==2?"Both":opt.Agent==1?"Codex":"Claude");
         var head=new DockPanel{LastChildFill=true,Background=Brushes.Transparent,Margin=new Thickness(15,10,9,8)};
-        head.MouseLeftButtonDown+=(s,e)=>{if(e.LeftButton==MouseButtonState.Pressed){try{DragMove();KeepPanelOnScreen();Save();}catch(InvalidOperationException){}}};
+        head.MouseLeftButtonDown+=(s,e)=>{if(e.LeftButton==MouseButtonState.Pressed)MovePanel();};
         var close=PanelButton(Symbol("M0,0 L10,10 M0,10 L10,0",Muted,1.45),"Close panel",()=>Close());
         Right(head,close);
         pinIcon=Symbol("M4,0 L13,0 13,2 11.5,2 11.5,7 14,9.5 14,10 3,10 3,9.5 5.5,7 5.5,2 4,2 Z M8.5,10 L8.5,15",Accent,1.28);
@@ -398,12 +409,14 @@ partial class PanelWindow : Window {
         settingsButton=PanelButton(gear,"Settings",ToggleSettings);
         UpdateSettingsButton();
         Right(head,settingsButton);
+        collapseButton=PanelButton(Symbol("M0,5 L5,0 10,5",Muted,1.55),"Collapse panel",()=>ToggleBar(true));
+        Right(head,collapseButton);
         var title=Text(opt.Heading,15,Fg,true);
         System.Windows.Automation.AutomationProperties.SetHelpText(title,"Drag here to move the panel");
         head.Children.Add(title);DockPanel.SetDock(head,Dock.Top);container.Children.Add(head);
         var divider=Divider();DockPanel.SetDock(divider,Dock.Top);container.Children.Add(divider);
         container.Children.Add(scroll);
-        Content=new Border{CornerRadius=new CornerRadius(16),BorderBrush=Paint(Outline),BorderThickness=new Thickness(1),Background=Paint(Backdrop),Child=ResizeFrame()};
+        Content=new Border{CornerRadius=new CornerRadius(16),BorderBrush=Paint(Outline),BorderThickness=new Thickness(1),Background=Paint(Backdrop),Child=PanelBody()};
         panelGlass.Refresh();
         Render();
         if(offset>0)scroll.ScrollToVerticalOffset(offset);

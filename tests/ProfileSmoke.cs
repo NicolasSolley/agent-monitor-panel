@@ -82,6 +82,66 @@ internal static class ProfileSmoke {
               "Saved usage preserves app start ticks without rounding to a different instance");
     }
 
+    static void CheckPanelFold(string root) {
+        var options=PanelOptions.Load(root,2);
+        var fold=new PanelFold();
+        long now=100;
+        var claude=new Row{agent="claude",id="same",state="working",at=10};
+        var codex=new Row{agent="codex",id="same",state="working",at=10};
+        bool Mini(params Row[] rows)=>fold.ShouldCollapse(options,rows,now);
+        Check(!options.CollapseBetweenUpdates && !Mini(), "The panel starts expanded by default");
+        fold.SetManual(true);
+        Check(Mini() && !Mini(claude), "Manual collapse works until a new session arrives");
+        options.CollapseBetweenUpdates=true;
+        options.HiddenTitlesHeight=257;
+        options.HideWidgetTitles=true;
+        Check(options.Save(root) && PanelOptions.Load(root).CollapseBetweenUpdates &&
+            PanelOptions.Load(root).PreferredHeight==257, "Auto-collapse and expanded dimensions persist independently");
+        Check(Mini(claude,codex), "Enabling automatic collapse ignores existing work");
+        claude.at++;claude.detail="Running tests";
+        Check(Mini(codex,claude), "Tool events and row order do not wake the panel");
+        claude.state="yourTurn";
+        Check(!Mini(claude,codex), "A completion opens the panel");
+        now+=PanelFold.ShowMilliseconds-1;
+        codex.at++;
+        Check(!Mini(codex,claude), "Completion stays visible for the entire interval");
+        now++;
+        Check(Mini(claude,codex), "Background work does not extend the completion interval");
+        claude.at+=2;
+        Check(!Mini(claude,codex), "A second turn completed between polls reopens the panel");
+        now+=20000;
+        Check(Mini(claude,codex), "Quiet sessions shrink to the arrow again");
+        foreach(string state in new[]{"question","approval","plan","input","error","unavailable"}){
+            codex.state=state;
+            bool shown=!Mini(claude,codex);
+            now+=60000;
+            Check(shown && !Mini(claude,codex) && fold.NeedsAttention, state+" stays visible until resolved");
+        }
+        codex.state="approval";
+        Mini(codex);
+        fold.SetManual(true);
+        Check(Mini(codex), "An acknowledged request can be tucked away manually");
+        codex.at++;
+        Check(!Mini(codex), "A different approval in the same session reopens the panel");
+        codex.state="working";
+        Check(!Mini(codex), "Resuming after an approval shows the new status");
+        now+=20000;
+        Check(Mini(codex), "Activity returns to the tab after a resumed task");
+        fold.SetManual(false);
+        now+=20000;
+        Check(!Mini(codex), "Explicit expansion stays open");
+        fold.SetManual(true);
+        options.Finished=false;
+        codex.state="yourTurn";
+        Check(Mini(codex), "Hidden completions do not wake the panel");
+        options.Agent=0;
+        claude.state="question";
+        Check(!Mini(claude) && !new PanelFold().ShouldCollapse(options,new[]{claude},now),
+              "A pending request opens on first load or an agent switch");
+        options.CollapseBetweenUpdates=false;
+        Check(!Mini(), "Turning off automatic collapse restores the full panel");
+    }
+
     static void CheckLists() {
         var left=new Row{agent="claude",id="a",state="working",at=Epoch};
         var middle=new Row{agent="claude",id="b",state="working",at=Epoch+2};
@@ -737,6 +797,7 @@ internal static class ProfileSmoke {
 
         CheckJson(Path.Combine(root, "JSON compatibility"));
         CheckLists();
+        CheckPanelFold(Path.Combine(root,"Collapse between updates"));
         CheckFinishedTurns(Path.Combine(root, "Finished turns"));
         foreach(int percent in new[]{0,49,50,89,90,100}){
             var gauge=new Meter{percent=percent};

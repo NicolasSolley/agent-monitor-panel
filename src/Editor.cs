@@ -337,6 +337,7 @@ partial class PanelWindow {
         }else if(tab==1){
             p.Children.Add(Caption("LAYOUT"));
             Choose(p,"Appearance",new[]{"Dark","Light"},opt.Theme,i=>opt.Theme=i);
+            Switch(p,"Collapse between updates",opt.CollapseBetweenUpdates,b=>opt.CollapseBetweenUpdates=b);
             DisplayRow(p,"Corners",Segments(new[]{"Rounded","Square"},opt.SquareCorners?1:0,i=>{
                 if(opt.SquareCorners==(i==1))return;
                 opt.SquareCorners=i==1;
