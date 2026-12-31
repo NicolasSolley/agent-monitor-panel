@@ -133,7 +133,9 @@ Drag the top bar to move the panel. It stays within the work area until the poin
 <details>
 <summary>Why is a session missing?</summary>
 
-On first launch the panel looks for Claude Code and Codex in your Windows profile. If it sees just one, it selects that agent. If it finds both or neither, it watches for both. Your saved choice takes priority. If you add another agent later, select **Settings → Agents → Both**.
+**No active sessions** means the panel hasn’t found a session to show. If you’re new to both agents, install Claude Code or Codex separately. Selecting an agent in **Settings → Agents** only tells the panel which sessions to watch.
+
+On first launch, the panel selects the one agent it detects in your Windows profile. If it finds both or neither, it watches for both. Your saved choice takes priority. If you add another agent later, select **Settings → Agents → Both**.
 
 Open a live **Code** session in Claude Desktop or start a **local** Codex task. New Codex logs can take about eight seconds to appear. For standalone Claude Code terminal sessions, enable the optional hooks. Answer requests in the original app.
 

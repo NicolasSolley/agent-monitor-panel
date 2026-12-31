@@ -11,7 +11,9 @@
   <br><sub>Windows 10 or 11 · Unsigned</sub>
 </p>
 
-Open **AgentMonitorSetup.exe** and click **Install & open**. Start a local task in Codex or the **Code** tab in Claude Desktop. The panel picks up your sessions automatically. No API key needed.
+Install **Claude Code** or **Codex** separately. You only need one, and the panel doesn’t ask for an API key.
+
+Open **AgentMonitorSetup.exe** and click **Install & open**. Start a local task in Codex or the **Code** tab in Claude Desktop. The panel picks it up automatically.
 
 ## Monitor multiple AI agents
 
