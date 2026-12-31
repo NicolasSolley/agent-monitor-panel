@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Windows.System;
 using Windows.UI.Composition;
 using Windows.UI.Composition.Desktop;
@@ -25,6 +26,9 @@ internal sealed class GlassSurface : IDisposable {
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out RECT rect);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd,int command);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd,uint command);
     [DllImport("user32.dll",EntryPoint="GetWindowLongW")] static extern int GetWindowLong(IntPtr hwnd,int index);
     [StructLayout(LayoutKind.Sequential)] struct RECT {public int l,t,r,b;}
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -42,6 +46,13 @@ internal sealed class GlassSurface : IDisposable {
     CompositionGeometricClip clip;
     CompositionBackdropBrush brush;
     int radius;
+    const uint NextWindow=2;
+    readonly DispatcherTimer watch=new DispatcherTimer(DispatcherPriority.Background){
+        Interval=TimeSpan.FromMilliseconds(120)
+    };
+    IntPtr foreground,behind,neighbor;
+    bool suspended;
+    int settle;
 
     public GlassSurface(Window window,Action failed){this.window=window;this.failed=failed;}
     static DesktopWindowTarget Attach(Compositor compositor,IntPtr hwnd){
@@ -88,6 +99,52 @@ internal sealed class GlassSurface : IDisposable {
         source=HwndSource.FromHwnd(front);
         source.AddHook(Sync);
         Fit();
+        RememberWindows();
+        watch.Tick+=CheckBackdrop;
+        watch.Start();
+    }
+    IntPtr VisibleBackdrop(){
+        // Minimize All can leave HWNDs in their old order. Skip those windows
+        // even when the foreground handle and the immediate neighbor stay put.
+        GetWindowRect(front,out var bounds);
+        var next=GetWindow(hwnd,NextWindow);
+        for(int i=0;next!=IntPtr.Zero && i<64;i++){
+            if(IsWindowVisible(next)&&!IsIconic(next)&&GetWindowRect(next,out var rect)&&
+                rect.l<bounds.r&&rect.r>bounds.l&&rect.t<bounds.b&&rect.b>bounds.t)break;
+            next=GetWindow(next,NextWindow);
+        }
+        return next;
+    }
+    void RememberWindows(){
+        foreground=GetForegroundWindow();
+        behind=VisibleBackdrop();
+        neighbor=GetWindow(front,NextWindow);
+    }
+    // Show Desktop can change the windows behind a stationary pin without
+    // sending it a position message. Check handles and bounds, never window contents.
+    void CheckBackdrop(object sender,EventArgs args){
+        if(hwnd==IntPtr.Zero || syncing)return;
+        if(!IsWindowVisible(front)||IsIconic(front)){
+            if(!suspended)Fit();
+            return;
+        }
+        bool detached=!IsWindowVisible(hwnd)||IsIconic(hwnd)||
+            (GetWindowLong(front,-20)&8)!=(GetWindowLong(hwnd,-20)&8);
+        bool changed=suspended||detached||foreground!=GetForegroundWindow()||
+            behind!=VisibleBackdrop()||neighbor!=GetWindow(front,NextWindow);
+        // Refresh again after the shell's transition has settled. With a static
+        // desktop there is no drawing, repositioning or brush allocation.
+        if(changed)settle=2;
+        else if(settle==0||--settle!=0)return;
+        try{
+            if(suspended||detached||GetWindow(front,NextWindow)!=hwnd)Fit();
+            RememberWindows();
+            var next=compositor.CreateHostBackdropBrush();
+            var old=brush;
+            visual.Brush=next;
+            brush=next;
+            old.Dispose();
+        }catch(COMException){watch.Stop();window.Dispatcher.BeginInvoke(failed);}
     }
     IntPtr Sync(IntPtr h,int message,IntPtr wp,IntPtr lp,ref bool handled){
         const int WindowPosChanged=0x47,DpiChanged=0x2E0;
@@ -105,9 +162,12 @@ internal sealed class GlassSurface : IDisposable {
         syncing=true;
         try{
             if(!IsWindowVisible(front)||IsIconic(front)||!GetWindowRect(front,out var rect)){
+                suspended=true;
                 SetWindowPos(hwnd,IntPtr.Zero,0,0,0,0,0x97);
                 return;
             }
+            if(suspended){suspended=false;settle=1;}
+            if(IsIconic(hwnd))ShowWindow(hwnd,4); // SW_SHOWNOACTIVATE
             var dpi=VisualTreeHelper.GetDpi(window);
             var scale=new Vector2((float)dpi.DpiScaleX,(float)dpi.DpiScaleY);
             var size=new Vector2(rect.r-rect.l,rect.b-rect.t);
@@ -122,6 +182,8 @@ internal sealed class GlassSurface : IDisposable {
     }
     public void Dispose(){
         if(hwnd==IntPtr.Zero)return;
+        watch.Stop();
+        watch.Tick-=CheckBackdrop;
         if(source!=null && !source.IsDisposed)source.RemoveHook(Sync);
         try{
             if(target!=null)target.Root=null;

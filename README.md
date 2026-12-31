@@ -1,16 +1,35 @@
-# Agent Monitor Panel
+<p align="center">
+  <img src="docs/demo.gif" width="960" alt="Agent Monitor Panel on Windows. Claude asks a question while Codex keeps testing. When Codex finishes, dismissing the Done card leaves Claude in view.">
+</p>
 
-Keep Claude Code and Codex in view while their windows are minimized. Pin a small panel above your work, see which session needs you, and click its card to return to the right app.
+<h1 align="center"><img src="docs/icon.png" width="36" height="36" align="absmiddle" alt=""> Agent Monitor Panel</h1>
 
-**Windows 10 (2004 or later) and 11 · x64 · .NET 10 · WPF · MIT**
+<p align="center">
+  Pin Claude Code and Codex activity above your other windows. See what’s running, catch a question or approval, and jump back to the right app while you work.
+</p>
 
-[Get started](#get-started) · [Sessions](#sessions-and-requests) · [Widgets](#widgets) · [Usage](#usage-limits) · [Customize](#customize-the-panel) · [Build](#build-and-test)
+<p align="center">
+  <a href="https://github.com/NicolasSolley/agent-monitor-panel/raw/refs/heads/main/docs/demo.mp4">Download the 12-second demo in 1080p</a> · <a href="#get-started">Get started</a>
+</p>
 
-![Two dark glass panels on Windows. List shows active Codex and Claude tasks with titles. Compact shows the same tasks and a pending approval above both providers’ usage limits.](docs/desktop.png)
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-10%20%282004%2B%29%20%7C%2011-1477CF" alt="Windows 10 (2004 or later) and Windows 11">
+  <img src="https://img.shields.io/badge/Architecture-x64-475569" alt="x64">
+  <img src="https://img.shields.io/badge/.NET-10%20%C2%B7%20WPF-634AC7" alt=".NET 10 and WPF">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-078073" alt="MIT license"></a>
+</p>
 
-**List** (left) keeps task names visible. **Compact** (right) fits a pending approval and both working sessions into the same space. Switch layouts in **Settings → Display → Session layout**.
+<p align="center">
+  <a href="#sessions-and-requests">Sessions</a> · <a href="#widgets">Widgets</a> · <a href="#usage-limits">Usage</a> · <a href="#customize-the-panel">Customize</a> · <a href="#build-and-test">Build</a>
+</p>
 
-*Screenshots show the running Windows app with sample sessions and usage data.*
+<p align="center">
+  <img src="docs/desktop.png" width="676" alt="List shows two running tasks. Compact shows a pending Codex approval, a working Claude session and a finished Codex task.">
+</p>
+
+In **List** (left), you can see what each agent is working on. **Compact** (right) shows a request, a running task and a finished task in the same space. When a question or approval appears under **Waiting on you**, click the row to switch back to the agent’s app.
+
+<p align="center"><sub>The demo and screenshots use the Windows app with sample sessions and usage data.</sub></p>
 
 ## Get started
 
@@ -31,19 +50,21 @@ A background job can keep running while you decide. The panel tracks outstanding
 
 | List | Compact |
 | :---: | :---: |
-| ![List with an approval, a plan review, a question and two sessions](docs/sessions.png) | ![Compact rows for input, approval, questions, plan review, an error, working, done and paused](docs/compact.png) |
+| <img src="docs/sessions.png" width="326" alt="List with an approval, a plan review, a question and two sessions"> | <img src="docs/compact.png" width="326" alt="Compact rows for input, approval, questions, plan review, an error, working, done and paused"> |
 
-**Working** continues while known background tasks are running, even if an agent has already replied. **Done** means the latest turn finished with no known background tasks. Click **×** on a Done card to clear that turn without closing the conversation. New activity brings the session back automatically.
+Session rows keep their order as replies arrive. **Working** shows a rotating blue arc while a task runs, including known background jobs. The arc stays still if Windows animations are off.
+
+**Done** means the latest turn finished with no known background tasks. These rows move to the bottom. Click **×** to clear a finished turn without closing the conversation. When work resumes, the row returns to its usual position.
 
 ## Widgets
 
 | Cards, requests, counts and limits | Usage history, tokens and activity |
 | :---: | :---: |
-| ![Cards layout with a question, an approval, working and finished sessions, status counts and usage limits](docs/tracking.png) | ![The panel showing Claude output tokens, Codex usage history, token counts and recent activity](docs/activity.png) |
+| <img src="docs/tracking.png" width="326" alt="Cards layout with a question, an approval, working and finished sessions, status counts and usage limits"> | <img src="docs/activity.png" width="326" alt="The panel showing Claude output tokens, Codex usage history, token counts and recent activity"> |
 
 | Widget | What you can see |
 | --- | --- |
-| Sessions | The latest state of each session, its provider and the age of the last event. |
+| Sessions | Each session’s status, provider and optional time since the last event. |
 | Waiting on you | Requests you can open in the originating app. |
 | Status counts | How many sessions are working, need you or have finished a turn. Multiple background commands in one session count once. |
 | Usage limits | Reported plan percentages and time until each reset. |
@@ -68,33 +89,37 @@ A Done card has no extra dismissal timer. It remains while its session is availa
 
 | Two limits | One limit |
 | :---: | :---: |
-| ![Claude five-hour and weekly limits side by side](docs/limits.png) | ![A single full-width weekly Codex limit](docs/weekly.png) |
+| <img src="docs/limits.png" width="326" alt="Claude five-hour and weekly limits side by side"> | <img src="docs/weekly.png" width="326" alt="A single full-width weekly Codex limit"> |
 | **Two providers** | **Rings** |
-| ![Claude and Codex in separate columns](docs/columns.png) | ![Codex rings with reset times](docs/rings.png) |
+| <img src="docs/columns.png" width="326" alt="Claude and Codex in separate columns"> | <img src="docs/rings.png" width="326" alt="Claude rings with reset times"> |
 
-- **Claude Code** — Open the usage circle in Claude Desktop’s sidebar for a few seconds. The panel reads the five-hour and all-models weekly meters through Windows accessibility when exposed. You can minimize Claude afterward. Reopen the circle to refresh both meters or after switching accounts.
+- **Claude Code** — The panel checks for five-hour and weekly limits in Claude Desktop about every three seconds. If the sidebar shows a single limit, minimize Claude and leave it running. The panel can briefly expand the usage menu in the minimized window to read both meters. It attempts this at most once a minute. While Claude is visible, the panel reads only what Claude exposes. Opening the usage circle can refresh a missing number.
 - **Codex** — Each gauge uses the latest valid reading for that window from local chats and their background workers. Workers share the plan and do not add session cards. If Codex reports only a weekly limit, you see one gauge. The percentage can lag the account page until Codex writes another usage event.
 - **Token counts** — These are separate from plan limits. The panel never estimates a plan percentage from token totals.
 
-Claude Desktop readings depend on English accessibility labels and can be disabled under **Settings → Agents**. Cached readings are scoped to the current Claude Desktop process. The panel can also read a local Agent Monitor snapshot. Expired limits disappear.
+Claude Desktop readings depend on English accessibility labels and a compatible usage menu. The panel can show the last reading until Claude exposes a new one. In **Settings → Widgets**, click **Options ↓** and turn off **Read Claude Desktop usage** under **Usage** to disable them. This switch appears when you follow Claude using its default configuration folder. Cached readings are scoped to the current Claude Desktop process. The panel can also read a local Agent Monitor snapshot. Expired limits disappear.
 
 ## Customize the panel
 
-Click the gear to open Settings beside the panel. Hover over a setting or widget name for a short explanation.
+Click the gear to open Settings beside the panel. In **Widgets**, click **Options ↓** to jump to the controls for headings, empty sections, sessions and usage. Rest the pointer directly on a setting or widget name for just under a second to see its description. On the pinned panel, a hand cursor shows what you can click.
 
-![Two working sessions and detailed plan limits separated by a line with widget headings turned off](docs/hidden-titles.png)
+<p align="center"><img src="docs/hidden-titles.png" width="326" alt="Two working sessions and detailed plan limits separated by a line with widget headings turned off"></p>
 
-**Display → Hide widget titles** removes the heading, count and fold arrow above each widget. Divider lines, agent labels and session names stay visible. The panel fits its contents automatically and remembers any height you choose for this view separately. Empty widgets set to collapse disappear until activity returns. Turn the switch off to restore your saved folds and height.
+**Widgets → Hide widget titles** removes the heading, count and fold arrow above each widget. Divider lines, agent labels and session names stay visible. The panel fits its contents automatically and remembers any height you choose for this view separately. Empty widgets set to collapse disappear until activity returns. Turn the switch off to restore your saved folds and height.
 
 Drag the panel by its top bar. It stays inside the available work area and can sit flush against a corner. Move your pointer to another monitor to take the panel there. Click the pin to keep both windows on top and drag an edge or corner to resize. The panel grows vertically to fit new content and scrolls if it reaches the available screen height. Double-click an edge or corner to restore the starting size.
 
-![Widgets settings beside a borderless glass panel with a question, an approval, active and finished sessions and plan limits](docs/preview.png)
+| Arrange widgets | Customize widgets |
+| :---: | :---: |
+| <img src="docs/preview.png" width="384" alt="Controls to add, remove and reorder widgets"> | <img src="docs/widget-options.png" width="384" alt="Widget headings, empty sections, session details and usage gauges"> |
 
-**To match the opening screenshot**, select **Both** in Agents. In Widgets, arrange **Waiting on you**, **Sessions** and **Usage limits** in that order. Set **Waiting on you** to **Hide** when empty. In Display, choose **Dark**, **Square** and **Detailed** gauges. Turn on **Hide window borders** and **Frosted glass**.
+**To match the opening screenshots**, select **Both** in Agents. In Widgets, arrange **Waiting on you**, **Sessions** and **Usage limits** in that order. Click **Options ↓**, set **Waiting on you** to **Hide** when empty, choose **List** or **Compact** and use **Detailed** gauges. In Display, choose **Dark** and **Rounded** with borders visible and glass off.
 
 - **Widgets** — Add a widget below the active list, drag its entire row to reorder it, or click **×** to remove it. You can also focus a row and press Up or Down. Press Esc to cancel a drag.
 - **When empty** — Choose Show or Collapse for Sessions and Waiting on you. Choose Hide to remove Waiting on you completely until a request arrives. Click any widget heading to fold it manually.
-- **Display** — Choose a light or dark theme, an accent color, rounded or square corners, and a session layout. You can also set a session count, change the gauges and turn on previews or sounds.
+- **Sessions** — In Widgets, choose **List**, **Compact** or **Cards** and how many sessions to show. **Show time since activity** adds the age of the last event to Sessions and Waiting on you. It starts off. Recent activity keeps its timestamps. You can also control titles, current actions, finished turns and question and reply previews.
+- **Usage** — In Widgets, choose **Detailed** or **Rings** for limit gauges and decide whether to read Claude Desktop usage.
+- **Display** — Choose a light or dark theme, set the accent color and turn on **Sound when needed or done** for audible alerts.
 - **Window edges** — Choose **Rounded** or **Square** in Display. **Hide window borders** removes the outside line on both windows. You can still resize the panel from any edge or corner.
 - **Frosted glass** — Turn this on in Display for a blurred background on the panel and its settings. It starts off. Windows 11 with transparency effects enabled is required. The panel keeps a solid background in high contrast or when the effect is unavailable.
 - **Agents** — Follow one provider or both. Changing the filter leaves any installed hooks connected.
@@ -104,13 +129,13 @@ Drag the panel by its top bar. It stays inside the available work area and can s
 
 | Display | Agents |
 | :---: | :---: |
-| ![Display settings with the theme, corner shape, glass switch, accent palette, layouts and gauges](docs/settings.png) | ![Agent selection, local session information, optional hooks and usage data](docs/agents.png) |
+| <img src="docs/settings.png" width="384" alt="Display settings with the theme, corner shape, glass switch, accent palette and notification sound"> | <img src="docs/agents.png" width="384" alt="Agent selection, local session information and optional Codex alerts"> |
 
 </details>
 
 ## Optional hooks
 
-This is a custom WPF panel using the session model and optional Windows hook handler from [paveler/agent-monitor](https://github.com/paveler/agent-monitor). If you opt in and the handler is missing, setup downloads the unsigned [Windows 0.1.0 portable release](https://github.com/paveler/agent-monitor/releases/tag/win-v0.1.0) from GitHub. It verifies the SHA-256 digest in `setup/Install.cs` before running the connection command. It leaves a different installed version in place.
+The panel can follow local sessions without hooks. For extra approval and turn events, you can opt into a third-party Windows hook handler during setup. If the handler is missing, setup shows its GitHub download URL before asking you to connect. The handler is unsigned. Setup checks the file against the SHA-256 digest in [the installer](setup/Install.cs) before running it and leaves any different installed version in place.
 
 The handler registers events in `%USERPROFILE%\.claude\settings.json` or `%USERPROFILE%\.codex\hooks.json` and makes a backup of an existing configuration. Review new hooks in Codex settings before relying on them. Start a new session after connecting. If you skipped hooks, close the panel and rerun setup later. With the verified handler installed, **Agents** also offers a Codex connection button when needed.
 
@@ -118,7 +143,7 @@ The handler registers events in `%USERPROFILE%\.claude\settings.json` or `%USERP
 
 - The panel reads local Claude metadata and recent project events under `%USERPROFILE%\.claude`, plus local Codex session logs and the thread index under `%USERPROFILE%\.codex`. It does not send your activity to the repository owner.
 - Local absolute paths set in `CLAUDE_CONFIG_DIR` or `CODEX_HOME` override the respective default. Restart the panel after changing them. Automatic hook setup and shared Agent Monitor data are skipped for a custom location.
-- The panel and its preferences live in `%LOCALAPPDATA%\AgentMonitor`. Optional hook records can include session titles, paths and short message excerpts. People sharing a Windows login can see the same local activity. Hide titles and previews before screen sharing.
+- The panel and its preferences live in `%LOCALAPPDATA%\AgentMonitor`. Optional hook records can include session titles, paths and short message excerpts. People sharing a Windows login can see the same local activity. Before screen sharing, open **Widgets → Options ↓** and turn off **Show session titles** and **Question and reply previews**.
 - The panel opens the app when you click a session. The original app handles your responses and approvals.
 
 ## Build and test
@@ -136,7 +161,7 @@ The tests use local sample profiles to check provider selection, background work
 
 Close the panel and run **Setup.cmd** from a new copy to update. A changed executable is backed up, and the layout remains in place.
 
-Closing the panel leaves optional hooks installed. To disconnect, copy any `.agentmonitor-backup` files you want to keep first. The upstream disconnect command refreshes its fixed backup. In PowerShell run only the line for each provider you connected.
+Closing the panel leaves optional hooks installed. Before disconnecting, copy any `.agentmonitor-backup` files you want to keep. The disconnect command replaces the backup. In PowerShell run only the line for each provider you connected.
 
 ```powershell
 Start-Process -FilePath "$env:LOCALAPPDATA\AgentMonitor\bin\agent-monitor.exe" -ArgumentList '--disconnect','claude' -WindowStyle Hidden -Wait
@@ -147,4 +172,4 @@ To remove just the panel, close it and remove the desktop shortcut and `ClaudePa
 
 ## License
 
-[MIT](LICENSE). Includes adaptations of the upstream Agent Monitor session handling and links.
+[MIT](LICENSE)

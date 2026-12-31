@@ -11,7 +11,8 @@ using Shape=System.Windows.Shapes.Path;
 partial class PanelWindow {
     TextBlock ClockText(double at) {
         var age=Text(Age(at),11,Muted,false);
-        age.ToolTip="Last recorded event";times[age]=at;return age;
+        System.Windows.Automation.AutomationProperties.SetHelpText(age,"Last recorded event");
+        times[age]=at;return age;
     }
     static string TimeLeft(double s){
         if(s<=0)return "reset due";
@@ -27,26 +28,26 @@ partial class PanelWindow {
         double size=compact?14:16;
         var group=new StackPanel{Orientation=Orientation.Horizontal};
         var status=Text(r.label,size,Ink(r),true);
-        status.ToolTip=r.state=="yourTurn"?"Latest turn finished. No background tasks reported.":r.detail.Length>0?r.detail:r.label;
+        System.Windows.Automation.AutomationProperties.SetHelpText(status,r.state=="yourTurn"?"Latest turn finished. No background tasks reported.":r.detail);
         group.Children.Add(status);
         if(r.state!="unavailable"){
             group.Children.Add(new Ellipse{Width=3,Height=3,Fill=Paint(Muted),Margin=new Thickness(6,0,6,0),
                 VerticalAlignment=VerticalAlignment.Center});
             group.Children.Add(ProviderLabel(r.source,AgentColor(r.source),size));
         }
-        // Reserve the clock and action first. Scale only an overlong pair, as
+        // Reserve the optional clock and action first. Scale only an overlong pair, as
         // a unit, so neither the request nor the provider gets cut off.
         return new Viewbox{Child=group,StretchDirection=StretchDirection.DownOnly,Stretch=Stretch.Uniform,
             HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center,
             Margin=new Thickness(0,0,6,0)};
     }
-    Border Session(Row r,bool compact) {
+    Border Session(Row r,bool compact,bool recentActivity=false) {
         string name=opt.Titles&&r.title.Length>0?r.title:r.source;
         var wrap=new StackPanel();
         var chevron=Symbol("M0 0 L5 5 0 10",Muted,1.45);chevron.Margin=new Thickness(9,0,3,0);
         var line=new DockPanel {LastChildFill=true};
         if(r.state=="yourTurn"){
-            var clear=Btn(Symbol("M0,0 L9,9 M0,9 L9,0",Muted,1.4),"Clear finished turn",()=>{
+            var clear=PanelButton(Symbol("M0,0 L9,9 M0,9 L9,0",Muted,1.4),"Clear finished turn",()=>{
                 if(!opt.DismissDone(r))return;
                 recent.RemoveAll(item=>item.agent==r.agent && item.id==r.id && item.state=="yourTurn" && item.at<=r.at);
                 SavePreferences();
@@ -57,28 +58,39 @@ partial class PanelWindow {
             System.Windows.Automation.AutomationProperties.SetName(clear,"Clear finished turn for "+name);
             Right(line,clear);
         }else Right(line,chevron);
-        Right(line,ClockText(r.at));
-        LeftOf(line,StatusMark(r));
+        if(recentActivity || opt.ShowActivityAge)Right(line,ClockText(r.at));
+        var mark=StatusMark(r);
+        bool stacked=!compact && opt.Titles && r.title.Length>0;
+        if(!stacked)LeftOf(line,mark);
         var status=SessionStatus(r,compact);
         if(compact&&opt.Titles&&opt.Agent!=2&&r.title.Length>0){
             var desc=Text(name,11.5,Muted,false);desc.Margin=new Thickness(0,0,6,0);
             LeftOf(line,status);line.Children.Add(desc);
         } else line.Children.Add(status);
-        wrap.Children.Add(line);
-        if(!compact && opt.Titles && r.title.Length>0) {
+        if(stacked){
+            // Center on the status and title, independent of optional preview text.
+            var heading=new DockPanel();
+            mark.VerticalAlignment=VerticalAlignment.Center;
+            LeftOf(heading,mark);
+            var labels=new StackPanel();
+            line.MinHeight=mark.Height;
+            labels.Children.Add(line);
             var sessionTitle=Text(name,13.5,Fg,true);
-            sessionTitle.Margin=new Thickness(29,4,0,0);wrap.Children.Add(sessionTitle);
-        }
+            sessionTitle.Margin=new Thickness(0,4,0,0);
+            labels.Children.Add(sessionTitle);
+            heading.Children.Add(labels);
+            wrap.Children.Add(heading);
+        }else wrap.Children.Add(line);
         var detail=opt.Preview&&r.preview.Length>0?r.preview:opt.Details&&r.state=="working"?r.detail:"";
         if(!compact && detail.Length>0){
            var what=Para(detail,12,Muted);what.MaxHeight=36;what.Margin=new Thickness(29,3,0,0);wrap.Children.Add(what);
         }
-        var row=Btn(wrap,"Open in "+(r.agent=="codex"?"Codex":"Claude Desktop"),()=>Open(r));
+        var row=PanelButton(wrap,"Open in "+(r.agent=="codex"?"Codex":"Claude Desktop"),()=>Open(r));
         row.Width=Double.NaN;row.Height=Double.NaN;row.Margin=new Thickness(6,0,6,opt.Style==2?6:2);
         double pad=compact?5:10;
         row.Padding=new Thickness(9,pad,9,pad);row.CornerRadius=new CornerRadius(9);
         var natural=r.blocked?Paint(Light?(r.state=="error"?"#F2DFE1":"#F4E6D7"):"#392D24"):opt.Style==2?Paint(Surface):Brushes.Transparent;
-        row.Background=natural;row.MouseLeave+=(s,e)=>row.Background=natural;
+        row.Background=natural;
         System.Windows.Automation.AutomationProperties.SetName(row,r.label+" "+name+". Open session");
         return row;
     }
@@ -96,7 +108,9 @@ partial class PanelWindow {
         int cap=Math.Max(opt.Cap,show.Count(r=>r.blocked));
         foreach(var row in show.Take(expanded?show.Count:cap))parent.Children.Add(Session(row,opt.Style==1));
         if(show.Count>cap){
-            parent.Children.Add(Word(expanded?"Show fewer":"Show all "+show.Count+" sessions","Toggle session list",()=>{expanded=!expanded;last=null;Render();},false));
+            var label=Text(expanded?"Show fewer":"Show all "+show.Count+" sessions",12,Fg,true);
+            label.HorizontalAlignment=HorizontalAlignment.Center;
+            parent.Children.Add(PanelCell(label,"Toggle session list",()=>{expanded=!expanded;last=null;Render();}));
         }
     }
     void Totals(StackPanel parent,List<Row> rows,int blockedCount){
@@ -161,7 +175,6 @@ partial class PanelWindow {
         string description=name+" · "+period+" · "+(m==null?"Usage unavailable":
             used+" used · Resets in "+left);
         cell.Background=Brushes.Transparent;
-        cell.ToolTip=description;
         System.Windows.Automation.AutomationProperties.SetName(cell,description);
         if(opt.Limits==2){
             cell.HorizontalAlignment=HorizontalAlignment.Center;
@@ -197,7 +210,7 @@ partial class PanelWindow {
             Label(col,account.name);
             if(windows.Count==0){
                 Hint(col,account.name=="Claude" && opt.DesktopMeters && reader.DefaultClaudeHome
-                    ?"Open the usage circle in Claude’s sidebar to refresh limits."
+                    ?"Waiting for Claude Desktop to report usage."
                     :"Waiting for usage data.");
                 continue;
             }
@@ -219,8 +232,8 @@ partial class PanelWindow {
             double max=a.recent.Max(x=>x.output);
             foreach(var point in a.recent){
                 var col=new Border {Background=Paint(AgentColor(a.name)),VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(1.5,0,1.5,0),
-                    Height=Math.Max(3,point.output/max*56),CornerRadius=new CornerRadius(2),
-                    ToolTip=point.output.ToString("N0")+" output tokens   ·   "+Age(point.at)};
+                    Height=Math.Max(3,point.output/max*56),CornerRadius=new CornerRadius(2)};
+                System.Windows.Automation.AutomationProperties.SetName(col,point.output.ToString("N0")+" output tokens   ·   "+Age(point.at));
                 bars.Children.Add(col);
             }
             p.Children.Add(bars);
@@ -298,11 +311,11 @@ partial class PanelWindow {
                         Right(head,Text(items.Count.ToString(),13,countInk,true));
                     }
                     head.Children.Add(Text(PanelOptions.Names[n],13,Fg,true));
-                    var h=Cell(head,(folded?"Expand ":"Collapse ")+PanelOptions.Names[n],()=>{
+                    var h=PanelCell(head,(folded?"Expand ":"Collapse ")+PanelOptions.Names[n],()=>{
                         widgetFolds.Toggle(n,opt,folded);
                         if(!opt.Automatic(n))opt.Save(data);
                         last=null;Render();
-                    },false);
+                    });
                     h.Margin=new Thickness(7,0,7,1);list.Children.Add(h);
                     if(folded)continue;
                 }
@@ -310,7 +323,7 @@ partial class PanelWindow {
                 else if(n==2)Totals(list,rows,sessions.Waiting.Count);
                 else if(n==6){
                     if(activity.Count==0){var empty=new StackPanel{Margin=new Thickness(16,0,16,6)};Hint(empty,"New status changes will appear here.");list.Children.Add(empty);}
-                    foreach(var r in activity)list.Children.Add(Session(r,true));
+                    foreach(var r in activity)list.Children.Add(Session(r,true,recentActivity:true));
                 } else {
                     var block=new StackPanel{Margin=new Thickness(16,0,16,7)};
                     if(n==3)UsageLimits(block,current.accounts);

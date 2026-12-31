@@ -42,7 +42,7 @@ internal static class Install {
         Directory.CreateDirectory(bin);
         string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
-            Console.WriteLine("Downloading the upstream handler from " + Url);
+            Console.WriteLine("Downloading the optional hook handler.");
             using (var client = new HttpClient())
             using (var request = new HttpRequestMessage(HttpMethod.Get, Url)) {
                 request.Headers.UserAgent.ParseAdd("Agent-Monitor-Panel-Setup");
@@ -90,7 +90,7 @@ internal static class Install {
         Console.WriteLine(label + " detected. Optional hooks report approvals and turn changes.");
         Console.WriteLine("They can save session titles, paths and message excerpts to this Windows profile.");
         if (!File.Exists(binary))
-            Console.WriteLine("This downloads the unsigned paveler/agent-monitor Windows 0.1.0 handler from GitHub and checks its SHA-256.");
+            Console.WriteLine("Setup will verify the SHA-256 digest of the unsigned hook handler from " + Url);
         if (existing) {
             if (Ask("Restore the missing Agent Monitor handler?")) Handler(local);
             return;
@@ -98,7 +98,7 @@ internal static class Install {
         Console.WriteLine("The handler will add hooks to " + config + " and back up any existing file.");
         if (!Ask("Connect " + label + " alerts?")) return;
         var handler = Handler(local);
-        // The upstream tool uses a fixed backup name. Preserve earlier backups across reconnects.
+        // Preserve the last backup before the handler writes a new one.
         if (File.Exists(config + ".agentmonitor-backup")) {
             var copy = config + "." + Guid.NewGuid().ToString("N") + ".agentmonitor-backup";
             File.Copy(config + ".agentmonitor-backup", copy, false);

@@ -83,6 +83,25 @@ internal static class ProfileSmoke {
     }
 
     static void CheckLists() {
+        var left=new Row{agent="claude",id="a",state="working",at=Epoch};
+        var middle=new Row{agent="claude",id="b",state="working",at=Epoch+2};
+        var right=new Row{agent="codex",id="a",state="working",at=Epoch+1};
+        var stable=new[]{left,middle,right};
+        var prefs=new PanelOptions();
+        var baseline=new SessionLists(prefs,stable).Sessions;
+        left.at+=42;middle.title="Renamed";right.at+=52;
+        Check(new SessionLists(prefs,stable.Reverse()).Sessions.SequenceEqual(baseline),
+            "New replies, renames and discovery order never shuffle sessions");
+        left.state="yourTurn";middle.state="interrupted";
+        Check(new SessionLists(prefs,stable).Sessions.SequenceEqual(new[]{middle,right,left}),
+            "Done follows both paused and working sessions");
+        left.state="working";right.state="question";
+        var split=new SessionLists(prefs,stable);
+        Check(split.Waiting.Single()==right && split.Sessions.SequenceEqual(new[]{left,middle}),
+            "A request moves to Waiting and a resumed session returns to its slot");
+        right.state="working";
+        Check(new SessionLists(prefs,stable.Reverse()).Sessions.SequenceEqual(baseline),
+            "Answering a question restores the same session order");
         var approval = new Row { id = "a", state = "approval" };
         var question = new Row { id = "q", state = "question" };
         var working = new Row { id = "w", state = "working" };
@@ -217,6 +236,14 @@ internal static class ProfileSmoke {
         Check(legacy.Save(root) && preserved(PanelOptions.Load(root)),
               "Migrated preferences survive saving and reopening");
         Check(!legacy.HideWidgetTitles,"Existing profiles keep widget headings");
+        Check(!legacy.ShowActivityAge && !new PanelOptions().ShowActivityAge,
+            "New and existing profiles hide session timers by default");
+        legacy.ShowActivityAge=true;
+        Check(legacy.Save(root) && PanelOptions.Load(root).ShowActivityAge && preserved(PanelOptions.Load(root)),
+            "Showing time since activity survives restart without changing other settings");
+        legacy.ShowActivityAge=false;
+        Check(legacy.Save(root) && !PanelOptions.Load(root).ShowActivityAge,
+            "Hiding session timers survives restart");
         legacy.HideWidgetTitles=true;
         Check(legacy.Save(root) && PanelOptions.Load(root).HideWidgetTitles && preserved(PanelOptions.Load(root)),
               "Widget titles can be hidden independently of session titles and saved folds");
@@ -386,6 +413,17 @@ internal static class ProfileSmoke {
 
     // Exercise the parsers directly. No desktop window or accessibility tree is needed.
     static void CheckDesktopUsage() {
+        var gate=new DesktopUsage.RefreshGate();
+        Check(!gate.Due(1,false,true,100) && !gate.Due(1,false,true,110),
+            "Claude usage refresh leaves visible windows alone");
+        Check(!gate.Due(1,true,true,113) && gate.Due(1,true,true,116),
+            "Claude can refresh a missing meter after settling in the background");
+        Check(!gate.Due(1,true,true,119) && !gate.Due(1,true,true,175) && gate.Due(1,true,true,176),
+            "Minimized Claude usage requests are limited to once per minute");
+        Check(!gate.Due(1,true,false,270) && !gate.Due(1,true,true,305),
+            "Two exposed meters suppress unnecessary menu requests");
+        Check(!gate.Due(1,false,true,360) && !gate.Due(1,true,true,363) && !gate.Due(2,true,true,366)
+              && gate.Due(2,true,true,369),"Restoring or restarting Claude resets the minimized window checks");
         var now = new DateTime(2026, 1, 7, 23, 30, 0, DateTimeKind.Local); // Wednesday
         var thursday = new DateTime(2026, 1, 8, 2, 10, 0, DateTimeKind.Local);
         var saturday = new DateTime(2026, 1, 10, 7, 0, 0, DateTimeKind.Local);

@@ -12,6 +12,13 @@ using System.Windows.Automation;
 using Ellipse=System.Windows.Shapes.Ellipse;
 
 partial class PanelWindow {
+    // Settings buttons highlight on hover. Only setting and widget names show help.
+    Border Btn(UIElement icon,string tip,Action fn) {
+        var b=PanelButton(icon,tip,fn);
+        b.MouseEnter+=(s,e)=>b.Background=Paint(Hover);
+        b.MouseLeave+=(s,e)=>b.Background=Brushes.Transparent;
+        return b;
+    }
     Border Cell(UIElement child,string tip,Action fn,bool active){
         var b=Btn(child,tip,fn);
         b.Width=Double.NaN;b.Height=Double.NaN;b.CornerRadius=new CornerRadius(6);
@@ -45,17 +52,17 @@ partial class PanelWindow {
         row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(32,GridUnitType.Star)});
         row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(68,GridUnitType.Star)});
         var label=Para(name,12.5,Fg);label.Margin=new Thickness(0,0,6,0);
-        Explain(label,description??SettingDescription(name));
+        ExplainLabel(label,description??SettingDescription(name));
         Grid.SetColumn(control,1);row.Children.Add(label);row.Children.Add(control);
         parent.Children.Add(row);
     }
     void Choose(StackPanel parent,string name,string[] labels,int value,Action<int> set){
         var choices=Segments(labels,value,i=>{set(i);Change();},name);
-        if(tab==1){
+        if(tab!=2){
             DisplayRow(parent,name,choices);
         }else{
             var t=Text(name,12.5,Fg,true);t.Margin=new Thickness(3,9,0,6);parent.Children.Add(t);
-            Explain(t,SettingDescription(name));
+            ExplainLabel(t,SettingDescription(name));
             parent.Children.Add(choices);
         }
     }
@@ -64,7 +71,9 @@ partial class PanelWindow {
         var toggle=new Border{Background=Paint(on?palette.Fill:(Light?"#8492A4":"#555760")),CornerRadius=new CornerRadius(12),Width=32,Height=18,
           Child=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(8),Background=Paint(on?palette.OnFill:"#FFFFFF"),Margin=new Thickness(2,0,2,0),HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left}};
         if(on)OutlineControl(toggle);
-        Right(line,toggle);line.Children.Add(Text(name,12.5,Fg,false));
+        var label=Text(name,12.5,Fg,false);
+        ExplainLabel(label,SettingDescription(name));
+        Right(line,toggle);line.Children.Add(label);
         var cell=Cell(line,name+(on?" on":" off"),()=>{set(!on);if(refresh!=null)refresh();else Change();},false);
         Explain(cell,SettingDescription(name));
         parent.Children.Add(cell);
@@ -77,6 +86,7 @@ partial class PanelWindow {
         if(settingsScroll==null)return;
         double offset=settingsScroll.VerticalOffset;
         settingsScroll.Content=Editor();
+        FitSettings();
         settingsScroll.ScrollToVerticalOffset(offset);
     }
     sealed class WidgetDrag {
@@ -204,21 +214,22 @@ partial class PanelWindow {
             });
             Explain(remove,"Remove "+name+" from the panel. You can add it again below.");
             Right(line,remove);
-            var dots=new UniformGrid{Rows=3,Columns=2,Width=14,Height=20,Margin=new Thickness(9,0,10,0),
-                ToolTip="Drag anywhere on this row to reorder"};
+            var dots=new UniformGrid{Rows=3,Columns=2,Width=14,Height=20,Margin=new Thickness(9,0,10,0)};
+            Explain(dots,"Drag anywhere on this row to reorder");
             for(int i=0;i<6;i++)dots.Children.Add(new Ellipse{Width=3.5,Height=3.5,Fill=Paint(Muted)});
             Right(line,dots);
             line.Margin=new Thickness(5,5,0,5);
             EnableReorder(parent,row,n);
         }
         var text=new StackPanel();
-        text.Children.Add(Text(name,13,Fg,true));
+        var label=Text(name,13,Fg,true);
+        ExplainLabel(label,SettingDescription(name));
+        text.Children.Add(label);
         var hint=Text(PanelOptions.Hints[n],11.5,Muted,false);hint.Margin=new Thickness(0,2,3,0);text.Children.Add(hint);
-        Explain(text,SettingDescription(name));
         line.Children.Add(text);parent.Children.Add(row);
     }
     void WidgetSection(StackPanel parent,string heading){
-        parent.Children.Add(new Border{Height=1,Margin=new Thickness(3,9,3,1),Background=Paint(Rule)});
+        parent.Children.Add(new Border{Height=1,Margin=new Thickness(3,5,3,1),Background=Paint(Rule)});
         parent.Children.Add(Caption(heading));
     }
     void EmptyBehavior(StackPanel parent,int widget){
@@ -277,13 +288,24 @@ partial class PanelWindow {
         var p=new StackPanel{Margin=new Thickness(13,0,13,8)};
         if(tab==0){
             var active=new DockPanel();
+            var options=new StackPanel();
+            var jump=Word("Options ↓","Jump to widget options",()=>{
+                var y=options.TranslatePoint(new Point(),p).Y+p.Margin.Top+5;
+                settingsScroll.ScrollToVerticalOffset(y);
+            },false);
+            ((TextBlock)jump.Child).Foreground=Paint(Accent);
+            Explain(jump,SettingDescription("Options ↓"));
+            jump.Margin=new Thickness(2,4,0,0);
+            Right(active,jump);
             if(opt.Order.Count>1){
                 var help=Text("Drag to reorder",11,Muted,false);
                 Explain(help,SettingDescription("ON YOUR PANEL"));
-                help.Margin=new Thickness(0,11,5,2);
+                help.Margin=new Thickness(0,5,5,2);
                 Right(active,help);
             }
-            active.Children.Add(Caption("ON YOUR PANEL"));
+            var heading=Caption("ON YOUR PANEL");
+            heading.Margin=new Thickness(3,5,0,2);
+            active.Children.Add(heading);
             p.Children.Add(active);
             var rows=new StackPanel();
             foreach(int n in opt.Order)WidgetLine(rows,n);
@@ -292,11 +314,26 @@ partial class PanelWindow {
                 WidgetSection(p,"ADD WIDGETS");
                 for(int i=0;i<PanelOptions.Names.Length;i++)if(!opt.Has(i))WidgetLine(p,i);
             }
+            p.Children.Add(options);
+            WidgetSection(options,"WIDGET OPTIONS");
+            Switch(options,"Hide widget titles",opt.HideWidgetTitles,b=>opt.HideWidgetTitles=b);
             if(opt.Has(0) || opt.Has(1)){
-                WidgetSection(p,"WHEN EMPTY");
-                if(opt.Has(0))EmptyBehavior(p,0);
-                if(opt.Has(1))EmptyBehavior(p,1);
+                WidgetSection(options,"WHEN EMPTY");
+                if(opt.Has(0))EmptyBehavior(options,0);
+                if(opt.Has(1))EmptyBehavior(options,1);
             }
+            WidgetSection(options,"SESSIONS");
+            Choose(options,"Session layout",new[]{"List","Compact","Cards"},opt.Style,i=>opt.Style=i);
+            Choose(options,"Sessions to show",new[]{"3","6","12","All"},opt.Rows,i=>{opt.Rows=i;expanded=false;});
+            Switch(options,"Show session titles",opt.Titles,b=>opt.Titles=b);
+            Switch(options,"Show time since activity",opt.ShowActivityAge,b=>opt.ShowActivityAge=b);
+            Switch(options,"Show current action",opt.Details,b=>opt.Details=b);
+            Switch(options,"Show finished turns in Sessions",opt.Finished,b=>opt.Finished=b);
+            Switch(options,"Question and reply previews",opt.Preview,b=>opt.Preview=b);
+            WidgetSection(options,"USAGE");
+            Choose(options,"Limit gauges",new[]{"Detailed","Rings"},opt.Limits-1,i=>opt.Limits=i+1);
+            if(opt.Agent!=1 && reader.DefaultClaudeHome)
+                Switch(options,"Read Claude Desktop usage",opt.DesktopMeters,b=>opt.DesktopMeters=b);
         }else if(tab==1){
             p.Children.Add(Caption("LAYOUT"));
             Choose(p,"Appearance",new[]{"Dark","Light"},opt.Theme,i=>opt.Theme=i);
@@ -310,15 +347,7 @@ partial class PanelWindow {
             if(opt.FrostedGlass && !panelGlass.Available)
                 p.Children.Add(Para("Using a solid background. Glass needs Windows 11 with transparency effects enabled and high contrast off.",12,Muted));
             DisplayRow(p,"Accent color",AccentPicker());
-            Switch(p,"Hide widget titles",opt.HideWidgetTitles,b=>opt.HideWidgetTitles=b);
-            Choose(p,"Session layout",new[]{"List","Compact","Cards"},opt.Style,i=>opt.Style=i);
-            Choose(p,"Sessions to show",new[]{"3","6","12","All"},opt.Rows,i=>{opt.Rows=i;expanded=false;});
-            Choose(p,"Limit gauges",new[]{"Detailed","Rings"},opt.Limits-1,i=>opt.Limits=i+1);
-            p.Children.Add(Caption("PREFERENCES"));
-            Switch(p,"Show session titles",opt.Titles,b=>opt.Titles=b);
-            Switch(p,"Show current action",opt.Details,b=>opt.Details=b);
-            Switch(p,"Show finished turns in Sessions",opt.Finished,b=>opt.Finished=b);
-            Switch(p,"Question and reply previews",opt.Preview,b=>opt.Preview=b);
+            WidgetSection(p,"NOTIFICATIONS");
             Switch(p,"Sound when needed or done",opt.Sounds,b=>opt.Sounds=b);
         }else{
             Choose(p,"Show sessions from",new[]{"Claude Code","Codex","Both"},opt.Agent,i=>{
@@ -344,12 +373,6 @@ partial class PanelWindow {
                 }
                 else p.Children.Add(Para("Local status may lag. For approval alerts, run Setup.cmd in your copy of the project and review the hooks in Codex settings.",12.5,Muted));
             }
-            p.Children.Add(Caption("USAGE DATA"));
-            if(opt.Agent!=1 && reader.DefaultClaudeHome){
-                Switch(p,"Read Claude Desktop usage",opt.DesktopMeters,b=>opt.DesktopMeters=b);
-                p.Children.Add(Para("Open the usage circle in Claude’s sidebar to update both meters. The panel remembers percentages and reset times on this PC.",12.5,Muted));
-            }
-            p.Children.Add(Para("Limits also come from local Agent Monitor or Codex data. Token usage is a separate widget.",12.5,Muted));
             p.Children.Add(Space(8));
         }
         return p;

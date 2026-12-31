@@ -62,14 +62,18 @@ partial class PanelWindow : Window {
     static Shape Symbol(string path,string c,double thickness) {
         return new Shape {Data=Geometry.Parse(path),Stroke=Paint(c),StrokeThickness=thickness,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center};
     }
-    Border Btn(UIElement icon,string tip,Action fn) {
-        var b=new Border {Child=icon,ToolTip=tip,Width=27,Height=26,CornerRadius=new CornerRadius(6),Background=Brushes.Transparent,Cursor=Cursors.Hand,Focusable=true};
-        b.MouseEnter+=(s,e)=>b.Background=Paint(Hover);
-        b.MouseLeave+=(s,e)=>b.Background=Brushes.Transparent;
+    Border PanelButton(UIElement icon,string name,Action fn) {
+        var b=new Border {Child=icon,Width=27,Height=26,CornerRadius=new CornerRadius(6),Background=Brushes.Transparent,Cursor=Cursors.Hand,Focusable=true};
         b.MouseLeftButtonDown+=(s,e)=>{e.Handled=true;};
         b.MouseLeftButtonUp+=(s,e)=>{e.Handled=true;fn();};
         b.KeyDown+=(s,e)=>{if(e.Key==Key.Space||e.Key==Key.Enter){e.Handled=true;fn();}};
-        System.Windows.Automation.AutomationProperties.SetName(b,tip);
+        System.Windows.Automation.AutomationProperties.SetName(b,name);
+        return b;
+    }
+    Border PanelCell(UIElement child,string name,Action fn){
+        var b=PanelButton(child,name,fn);
+        b.Width=b.Height=double.NaN;
+        b.Padding=new Thickness(5,6,5,6);b.Margin=new Thickness(1);
         return b;
     }
     static void Right(DockPanel d,UIElement child){DockPanel.SetDock(child,Dock.Right);d.Children.Add(child);}
@@ -87,8 +91,24 @@ partial class PanelWindow : Window {
         var halo=new Ellipse{Fill=Paint(Ink(r)),Opacity=0.12};
         g.Children.Add(halo);
         if(r.state=="working"){
-           g.Children.Add(new Ellipse {Width=8,Height=8,Fill=Paint(Ink(r))});
-           if(SystemParameters.ClientAreaAnimation)halo.BeginAnimation(OpacityProperty,new DoubleAnimation(.08,.32,TimeSpan.FromSeconds(1)){AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever});
+           var ink=Paint(Ink(r));
+           g.Children.Add(new Ellipse{Width=19,Height=19,Stroke=ink,StrokeThickness=1.5,Opacity=.27});
+           g.Children.Add(new Ellipse{Width=7,Height=7,Fill=ink});
+           if(SystemParameters.ClientAreaAnimation){
+               var spin=new RotateTransform(0,10,10);
+               var arc=Symbol("M10,1.5 A8.5,8.5 0 0 1 17.36,14.25",Ink(r),2.5);
+               arc.Width=arc.Height=20;
+               arc.RenderTransform=spin;
+               g.Children.Add(arc);
+               // Preserve the rotation phase when a new log event rebuilds the row.
+               const int period=1200;
+               var rotation=new DoubleAnimation(0,360,TimeSpan.FromMilliseconds(period)){
+                   RepeatBehavior=RepeatBehavior.Forever,
+                   BeginTime=TimeSpan.FromMilliseconds(-(Environment.TickCount64%period))
+               };
+               Timeline.SetDesiredFrameRate(rotation,30);
+               spin.BeginAnimation(RotateTransform.AngleProperty,rotation);
+           }
         } else if(r.state=="yourTurn"){
            g.Children.Add(Symbol("M0,4 L3,7 10,0",Ink(r),1.9));
         } else if(r.blocked){
@@ -197,10 +217,9 @@ partial class PanelWindow : Window {
         PositionSettings();
     }
     void UpdatePin(){
-        pin.ToolTip=Topmost?"Unpin window":"Keep on top";
         pinIcon.Stroke=Paint(Topmost?Accent:Muted);
         pinIcon.Fill=Topmost?Paint(palette.Soft):Brushes.Transparent;
-        System.Windows.Automation.AutomationProperties.SetName(pin,(string)pin.ToolTip);
+        System.Windows.Automation.AutomationProperties.SetName(pin,Topmost?"Unpin window":"Keep on top");
     }
     sealed class ResizeDrag {
         public Border Grip;
@@ -369,19 +388,18 @@ partial class PanelWindow : Window {
         Title="Agent Monitor — "+(opt.Agent==2?"Both":opt.Agent==1?"Codex":"Claude");
         var head=new DockPanel{LastChildFill=true,Background=Brushes.Transparent,Margin=new Thickness(15,10,9,8)};
         head.MouseLeftButtonDown+=(s,e)=>{if(e.LeftButton==MouseButtonState.Pressed){try{DragMove();KeepPanelOnScreen();Save();}catch(InvalidOperationException){}}};
-        var close=Btn(Symbol("M0,0 L10,10 M0,10 L10,0",Muted,1.45),"Close panel",()=>Close());
+        var close=PanelButton(Symbol("M0,0 L10,10 M0,10 L10,0",Muted,1.45),"Close panel",()=>Close());
         Right(head,close);
         pinIcon=Symbol("M4,0 L13,0 13,2 11.5,2 11.5,7 14,9.5 14,10 3,10 3,9.5 5.5,7 5.5,2 4,2 Z M8.5,10 L8.5,15",Accent,1.28);
         pinIcon.RenderTransformOrigin=new Point(.5,.5);pinIcon.RenderTransform=new RotateTransform(30);pinIcon.Margin=new Thickness(-2,0,0,0);
-        pin=Btn(pinIcon,"Unpin window",()=>{opt.OnTop=!opt.OnTop;Change();});UpdatePin();Right(head,pin);
+        pin=PanelButton(pinIcon,"Unpin window",()=>{opt.OnTop=!opt.OnTop;Change();});UpdatePin();Right(head,pin);
         var gear=Text("\uE713",15,Muted,false);
         gear.FontFamily=new FontFamily("Segoe MDL2 Assets");gear.HorizontalAlignment=HorizontalAlignment.Center;
-        settingsButton=Btn(gear,"Settings",ToggleSettings);
-        settingsButton.MouseLeave+=(s,e)=>UpdateSettingsButton();
+        settingsButton=PanelButton(gear,"Settings",ToggleSettings);
         UpdateSettingsButton();
         Right(head,settingsButton);
         var title=Text(opt.Heading,15,Fg,true);
-        title.ToolTip=(opt.Agent==2?"Claude Code and Codex":opt.Agent==1?"Codex":"Claude Code")+" · Drag here to move";
+        System.Windows.Automation.AutomationProperties.SetHelpText(title,"Drag here to move the panel");
         head.Children.Add(title);DockPanel.SetDock(head,Dock.Top);container.Children.Add(head);
         var divider=Divider();DockPanel.SetDock(divider,Dock.Top);container.Children.Add(divider);
         container.Children.Add(scroll);

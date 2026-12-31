@@ -13,6 +13,10 @@ partial class PanelWindow {
     ScrollViewer settingsScroll;
     readonly double[] tabOffsets=new double[3];
     int settingsSide;
+    double settingsHeight=690;
+    static readonly ResourceDictionary scrollStyles=new ResourceDictionary {
+        Source=new Uri("pack://application:,,,/SettingsScroll.xaml",UriKind.Absolute)
+    };
 
     [StructLayout(LayoutKind.Sequential)]
     struct ScreenRect { public int Left,Top,Right,Bottom; }
@@ -38,7 +42,7 @@ partial class PanelWindow {
     void PositionSettings(){
         if(settingsWindow==null || WindowState==WindowState.Minimized)return;
         var panel=new Rect(Left,Top,Width,ActualHeight);
-        var rect=SettingsPlacement.Beside(panel,PanelWorkArea(),690,settingsSide);
+        var rect=SettingsPlacement.Beside(panel,PanelWorkArea(),settingsHeight,settingsSide);
         if(rect.IsEmpty)return;
         if(rect.Right<=panel.Left)settingsSide=-1;
         if(rect.Left>=panel.Right)settingsSide=1;
@@ -47,10 +51,19 @@ partial class PanelWindow {
         settingsWindow.Left=rect.Left;
         settingsWindow.Top=rect.Top;
     }
+    static double SettingsHeight(FrameworkElement frame,double width){
+        frame.Measure(new Size(width,double.PositiveInfinity));
+        return Math.Min(690,Math.Ceiling(frame.DesiredSize.Height));
+    }
+    void FitSettings(){
+        if(settingsWindow?.Content is not FrameworkElement frame)return;
+        settingsHeight=SettingsHeight(frame,settingsWindow.Width);
+        PositionSettings();
+    }
     void UpdateSettingsButton(){
         bool open=settingsWindow!=null;
         string tip=open?"Close settings":"Settings";
-        settingsButton.ToolTip=tip;
+        // The active color and accessible name already indicate the current state.
         AutomationProperties.SetName(settingsButton,tip);
         settingsButton.Background=open?Paint(Surface):Brushes.Transparent;
         ((TextBlock)settingsButton.Child).Foreground=Paint(open?Accent:Muted);
@@ -103,6 +116,7 @@ partial class PanelWindow {
         PositionSettings();
         settingsWindow.Content=SettingsFrame();
         settingsGlass.Refresh();
+        FitSettings();
         settingsScroll.ScrollToVerticalOffset(tabOffsets[tab]);
     }
     Border SettingsFrame(){
@@ -146,6 +160,10 @@ partial class PanelWindow {
 
         settingsScroll=new ScrollViewer{Content=Editor(),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,PanningMode=PanningMode.VerticalOnly};
+        if(!SystemParameters.HighContrast){
+            settingsScroll.Resources["ScrollInk"]=Paint(Muted);
+            settingsScroll.Resources.MergedDictionaries.Add(scrollStyles);
+        }
         dock.Children.Add(settingsScroll);
         return new Border{CornerRadius=new CornerRadius(16),BorderBrush=Paint(Outline),
             BorderThickness=new Thickness(1),Background=Paint(Backdrop),Child=dock};

@@ -15,6 +15,7 @@ internal class PanelOptions {
     public bool DesktopMeters=true;
     public bool FrostedGlass=false,SquareCorners=false,HideWindowBorders=false;
     public bool HideWidgetTitles=false;
+    public bool ShowActivityAge=false;
     // Zero keeps the original width or lets the panel follow its content height.
     public int CustomWidth, CustomHeight, HiddenTitlesHeight;
     // Hiding the title rows should not leave space for them. Fit content until
@@ -182,6 +183,14 @@ internal sealed class SessionLists {
             if(row.blocked)Waiting.Add(row);
             else Sessions.Add(row);
         }
+        // Only order the Sessions widget. Waiting keeps its request priority
+        // and Recent activity still follows event times.
+        Sessions.Sort((a,b)=>{
+            int finished=(a.state=="yourTurn").CompareTo(b.state=="yourTurn");
+            if(finished!=0)return finished;
+            int agent=String.CompareOrdinal(a.agent,b.agent);
+            return agent!=0?agent:String.CompareOrdinal(a.id,b.id);
+        });
     }
     public IEnumerable<int> DisplayOrder(PanelOptions options){
         // Bring requests into view without rewriting the user's saved order.

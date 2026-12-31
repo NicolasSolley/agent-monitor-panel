@@ -4,14 +4,34 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Text.Json;
 using System.Windows.Automation;
 
-// Read only Claude Desktop's own accessibility labels and plan meters. There
-// is no input injection, API login, screenshot capture or token-based estimate.
+// Read Claude Desktop's own accessibility controls. A minimized window can
+// expose the other meter via its usage dropdown. Never send mouse or key input.
 internal sealed class DesktopUsage {
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    static bool InBackground(IntPtr hwnd)=>IsIconic(hwnd) && GetForegroundWindow()!=hwnd;
+    internal sealed class RefreshGate {
+        long instance;
+        double next;
+        bool minimized;
+        public bool Due(long key,bool inBackground,bool missing,double now){
+            if(instance!=key){instance=key;minimized=false;next=0;}
+            bool settled=inBackground && minimized;
+            minimized=inBackground;
+            if(!missing){next=now+60;return false;}
+            if(!settled || now<next)return false;
+            next=now+60;
+            return true;
+        }
+    }
+    readonly RefreshGate refresh=new RefreshGate();
     static readonly CultureInfo English=CultureInfo.GetCultureInfo("en-US");
     static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
     readonly List<Meter> readings=new List<Meter>();
@@ -59,11 +79,8 @@ internal sealed class DesktopUsage {
     static Condition Named(string name){
         return new PropertyCondition(AutomationElement.NameProperty,name);
     }
-    static Reading ReadWindow(IntPtr handle,long key) {
-        var result=new Reading{instance=key};
-        var window=AutomationElement.FromHandle(handle);
+    static void ReadMeters(AutomationElement usage,Reading result){
         var now=DateTime.Now;
-        var usage=window.FindFirst(TreeScope.Descendants,Named("Usage limits"));
         if(usage!=null){
             string reset="";
             foreach(AutomationElement e in usage.FindAll(TreeScope.Descendants,Condition.TrueCondition)){
@@ -80,26 +97,67 @@ internal sealed class DesktopUsage {
                     if(!double.TryParse(((ValuePattern)pattern).Current.Value.TrimEnd('%'),NumberStyles.Number,CultureInfo.InvariantCulture,out percent))continue;
                 }else continue;
                 var m=ParseMeter(label,percent,reset,now);
-                if(m!=null)result.values.Add(m);
+                if(m!=null){
+                    result.values.RemoveAll(previous=>previous.minutes==m.minutes);
+                    result.values.Add(m);
+                }
                 reset="";
             }
         }
+    }
+    static void RefreshMinimized(IntPtr handle,AutomationElement window,AutomationElement button,Reading result){
+        if(!InBackground(handle) || !button.Current.IsEnabled ||
+           !button.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,out var pattern))return;
+        var menu=(ExpandCollapsePattern)pattern;
+        if(menu.Current.ExpandCollapseState!=ExpandCollapseState.Collapsed ||
+           window.FindFirst(TreeScope.Descendants,Named("Usage limits"))!=null || !InBackground(handle))return;
+        menu.Expand();
+        try{
+            // The minimized accessibility tree can update late. Only this
+            // worker waits. Session and approval checks continue independently.
+            for(int i=0;i<8 && InBackground(handle);i++){
+                Thread.Sleep(150);
+                var usage=window.FindFirst(TreeScope.Descendants,Named("Usage limits"));
+                if(usage==null)continue;
+                ReadMeters(usage,result);
+                if(result.values.Count==2)break;
+            }
+        }finally{
+            // Never touch a menu after the user has restored the window.
+            if(menu.Current.ExpandCollapseState==ExpandCollapseState.Expanded &&
+               InBackground(handle))menu.Collapse();
+        }
+    }
+    Reading ReadWindow(IntPtr handle,long key){
+        var result=new Reading{instance=key};
+        var window=AutomationElement.FromHandle(handle);
+        var usage=window.FindFirst(TreeScope.Descendants,Named("Usage limits"));
+        ReadMeters(usage,result);
+        AutomationElement candidate=null;
+        int matches=0;
         if(result.values.Count<2){
-            // The always-present sidebar button can carry one window even when
-            // the complete usage popover isn't open.
+            var now=DateTime.Now;
             var sidebars=window.FindAll(TreeScope.Descendants,Named("Sidebar"));
             foreach(AutomationElement sidebar in sidebars){
                 foreach(AutomationElement button in sidebar.FindAll(TreeScope.Descendants,IsType(ControlType.Button))){
                     var m=ParseButton(button.Current.Name,now);
                     if(m==null)continue;
+                    candidate=button;
+                    matches++;
                     if(!result.values.Any(x=>x.minutes==m.minutes))result.values.Add(m);
-                    return result;
                 }
             }
         }
+        if(refresh.Due(key,InBackground(handle),result.values.Count<2,MonitorData.Now) &&
+           usage==null && matches==1){
+            try{RefreshMinimized(handle,window,candidate,result);}
+            catch(ElementNotAvailableException){}
+            catch(InvalidOperationException){}
+            catch(COMException){}
+        }
         return result;
     }
-    static Reading ReadDesktop(){
+    Reading ReadDesktop(){
         var result=new Reading();
         try {
             using(var current=Process.GetCurrentProcess()){

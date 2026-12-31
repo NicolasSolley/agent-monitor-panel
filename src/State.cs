@@ -1,5 +1,4 @@
-// Local panel for Agent Monitor, win-v0.1.0.
-// Session model, priority rules, timeouts, and links adapted from paveler/agent-monitor (MIT).
+// Local session events and status detection. See LICENSE for the MIT notice.
 using System;
 using System.IO;
 using System.Collections;
