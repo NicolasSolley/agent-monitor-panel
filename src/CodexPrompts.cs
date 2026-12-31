@@ -77,9 +77,13 @@ internal partial class MonitorData {
             if(prior.row.preview=="")prior.row.preview=Clean(preview);
             return;
         }
+        // A tool can restate an earlier prose request. Keep only the one
+        // whose matching response we can observe.
+        preview=Clean(preview);
+        if(preview!="")run.prompts.RemoveAll(x=>x.prose && x.row.preview==preview);
         if(run.prompts.Count==32)run.prompts.RemoveAt(0);
         run.prompts.Add(new CodexPrompt{call=key,turn=Text(p,"turn_id"),deferred=deferred,
-            row=CodexRow(id,state,at,Clean(preview))});
+            row=CodexRow(id,state,at,preview)});
         run.activity=CodexRow(id,"working",at);
     }
     static string CodexText(Obj p){
@@ -108,16 +112,17 @@ internal partial class MonitorData {
         }else{
             // Codex also uses user-role messages to deliver environment and subagent context.
             if(message.StartsWith("<",StringComparison.Ordinal))return;
-            run.prompts.Clear();
+            // A steering message isn't an answer to a tool with its own request ID.
+            run.prompts.RemoveAll(x=>x.prose || x.call=="");
         }
         run.activity=CodexRow(id,"working",at);
     }
     static void CodexFinal(Run run,string id,string message,double at){
-        string question=QuestionPreview(message);
-        if(question=="" || run.prompts.Any(x=>x.row.preview==question))return;
+        var request=FinalRequest(message);
+        if(request.state=="" || run.prompts.Any(x=>x.row.preview==request.preview))return;
         run.prompts.RemoveAll(x=>x.prose);
         if(run.prompts.Count<32)run.prompts.Add(new CodexPrompt{prose=true,deferred=true,
-            row=CodexRow(id,"question",at,question)});
+            row=CodexRow(id,request.state,at,request.preview)});
     }
     static void CodexResponse(Run run,string id,Obj p,string kind,double at){
         if(kind=="function_call")AskCodex(run,id,p,Text(p,"name"),at);

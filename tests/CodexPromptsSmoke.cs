@@ -19,8 +19,8 @@ internal static class CodexPromptsSmoke {
         string Record(object payload,string type="event_msg")=>
             Json.Serialize(new{type,timestamp=start.AddSeconds(++n).ToString("o"),payload})+"\n";
         void Emit(object payload,string type="event_msg")=>File.AppendAllText(log,Record(payload,type));
-        void Hook(string state)=>File.WriteAllText(hook,Json.Serialize(new{
-            agent="codex",sessionId=id,state,updated=new DateTimeOffset(start.AddSeconds(++n)).ToUnixTimeSeconds()
+        void Hook(string state,string detail="")=>File.WriteAllText(hook,Json.Serialize(new{
+            agent="codex",sessionId=id,state,detail,updated=new DateTimeOffset(start.AddSeconds(++n)).ToUnixTimeSeconds()
         }));
         void Expect(string state,string label,string preview=""){
             var row=monitor.Fetch(1).rows.Single();
@@ -91,6 +91,24 @@ internal static class CodexPromptsSmoke {
         Emit(new{type="task_complete"});
         Expect("question","final assistant content survives an empty completion","Which size do you want?");
         User("Small");
+        const string review="Does the revised layout work for you?";
+        Emit(new{type="agent_message",phase="final_answer",message="The preview is ready. **"+review+"**"});
+        Emit(new{type="exec_command_begin",call_id="watcher"});
+        Expect("question","a review question stays visible while a command runs",review);
+        Emit(new{type="exec_approval_request",call_id="confirm"});
+        Hook("done","Please confirm before I publish.");
+        Expect("approval","an explicit approval outranks an inferred question");
+        Emit(new{type="exec_approval_response",call_id="confirm"});
+        Expect("question","resolving one request restores the other",review);
+        User("Yes");
+        Expect("working","answering a review question returns to the active task");
+        Emit(new{type="task_complete",last_agent_message=review});
+        Ask("repeat",review);
+        Output("repeat");
+        User("Also check the profile page");
+        Expect("question","a steering message does not resolve a pending tool request",review);
+        User(Reply("repeat"));
+        Expect("working","a matching reply clears both copies of the same question");
         Ask("ask_3","Can I proceed?");
         Emit(new{type="turn_aborted"});
         Expect("interrupted","cancellation clears outstanding prompts");
@@ -106,5 +124,9 @@ internal static class CodexPromptsSmoke {
         Expect("working","ordinary user input clears unresolved requests");
         File.WriteAllText(log,Record(new{type="task_complete",last_agent_message="Done."}));
         Expect("yourTurn","a replaced transcript resets old state");
+        Hook("done","The report is ready. Please confirm before I publish.");
+        Expect("input","a final hook can report a request without a question mark","Please confirm before I publish.");
+        Hook("Needs approval");
+        Expect("approval","a spaced approval status is recognized");
     }
 }

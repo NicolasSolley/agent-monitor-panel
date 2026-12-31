@@ -321,7 +321,7 @@ internal partial class MonitorData {
     class Run {
         public Row activity;
         public readonly List<CodexPrompt> prompts=new List<CodexPrompt>();
-        public Row current {get{return prompts.Count>0?prompts[0].row:activity;}}
+        public Row current=>prompts.Count==0?activity:(prompts.Find(x=>!x.prose)??prompts[0]).row;
         public bool background;
         public long length,write,offset;
         public Sample tokens;
@@ -439,19 +439,16 @@ internal partial class MonitorData {
         if(DefaultCodexHome)foreach(string file in Files(dirs[0],"codex-*.json")){
             var o=Read(file);string id=Text(o,"sessionId");
             if(Text(o,"agent")!="codex"||!Valid(id))continue;
-            var r=new Row{id=id,agent="codex",state=HookState(o),at=Num(o,"updated"),title=Clean(Text(o,"title"))};
+            var (state,preview)=HookStatus(o);
+            var r=new Row{id=id,agent="codex",state=state,preview=preview,at=Num(o,"updated"),title=Clean(Text(o,"title"))};
             if(now-r.at>(r.blocked?86400:21600)) continue;
             if(r.title=="")r.title=titles.ContainsKey(id)?titles[id]:Project(o);
-            if(r.state=="yourTurn"||r.state=="question"){
-                r.preview=QuestionPreview(Text(o,"detail"));
-                if(r.preview=="")r.preview=Clean(Text(o,"detail"));
-            }
             Row existing;
             if(byId.TryGetValue(id,out existing)){
                 if(r.at<existing.at)continue;
                 // A generic hook may describe a different tool in this same turn.
-                if((existing.state=="question"||existing.state=="approval") &&
-                    (r.state=="working"||r.state=="yourTurn"||r.state=="idle"))continue;
+                if((existing.state is "question" or "approval" or "input") && r.state!="error" &&
+                    (FallbackState(Text(o,"state")) is "working" or "yourTurn" or "idle"))continue;
             }
             byId[id]=r;
         }

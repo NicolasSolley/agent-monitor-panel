@@ -67,7 +67,9 @@ The panel checks local data about once a second. New logs can take several secon
 
 For a default Codex profile, the panel also checks recent local desktop logs for pending approvals, including Computer Use. It matches requests to replies by app instance, method and request ID. A prompt stays in **Waiting on you** while other work continues. If the desktop app omits these events, the panel can miss a prompt.
 
-Both readers use structured events when available. They also recognize common direct questions in English at the end of a final reply. Unusual wording can slip through, and an optional follow-up can look like a request. A reply clears an inferred question. A matching response clears a structured request.
+Both readers prioritize explicit requests from the agent. They also check the end of a final reply for questions, short lists of choices and common English requests like “Please confirm.” An ordinary reply clears an inferred request. When a tool supplies a request ID, the panel uses it to match the response.
+
+An optional question can trigger an alert. A prompt that appears only on screen can be missed if the app exposes no event or message. Always review and answer requests in the original app.
 
 **Done** means the latest turn finished with no known background jobs. Finished Codex and hook-only records age out after six hours. A live Claude Desktop session can remain visible longer.
 

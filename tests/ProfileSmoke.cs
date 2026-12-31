@@ -662,6 +662,52 @@ internal static class ProfileSmoke {
         Check(Get().state=="question","Formatted requests at the end of a reply are detected");
         Entry(22,"user",new{content="[Request interrupted by user]"});
         Check(Get().state=="interrupted","An explicit interruption clears a pending question");
+        Append(log,new{sessionId=ThreadId,type="user",timestamp=Start.AddSeconds(23).ToString("o"),
+            toolUseResult=new{backgroundTaskId="watcher"}});
+        var options=new PanelOptions{Agent=2,CollapseBetweenUpdates=true,HideEmptyWaiting=true,HideWidgetTitles=true};
+        var fold=new PanelFold();
+        var other=new Row{agent="codex",id="second",state="working"};
+        Check(fold.ShouldCollapse(options,new[]{Get(),other},0),"Two busy sessions can stay collapsed");
+        const string review="Do the new icons look good to you, so I can include them in the next build?";
+        Final(24,"The preview is ready.\n\n"+review);
+        Hook(local,"working",25);
+        Append(log,new{sessionId=ThreadId,timestamp=Start.AddSeconds(25).AddMilliseconds(30).ToString("o"),
+            type="system",subtype="stop_hook_summary",preventedContinuation=false});
+        var ask=Get();
+        var rows=new[]{ask,other};
+        var lists=new SessionLists(options,rows);
+        Check(ask.state=="question" && ask.preview==review && lists.Waiting.Single()==ask && lists.Sessions.Single()==other,
+            "A Claude review question takes priority over its own watcher and appears only in Waiting");
+        Check(!fold.ShouldCollapse(options,rows,100) && fold.NeedsAttention &&
+              !fold.ShouldCollapse(options,rows,100+PanelFold.ShowMilliseconds),
+            "A review question opens the miniature panel and holds it open alongside another busy agent");
+        Entry(26,"user",new{content="<task-notification>Progress</task-notification>"},"system");
+        Result(26,"");
+        Entry(26,"user",new{content="A background task finished."},"system");
+        Final(27,"The other checks passed.");
+        Check(Get().preview==review,"Background updates leave the review question visible");
+        const string followup="Do the new icons look right to you, so I can publish the build with the updated documentation and release notes?";
+        Final(28,"All checks passed.\n\n"+followup);
+        reader=new MonitorData(home,local,true);
+        var reopened=Get();
+        Check(reopened.state=="question" && reopened.at>ask.at && reopened.preview.StartsWith("Do the new icons look right") &&
+              reopened.preview.Length<=90,"A longer follow-up replaces the review question and survives restart");
+        Entry(29,"user",new{content="Please change the color"},"human");
+        Check(Get().state=="working" && !Get().blocked,"An actual reply clears the request while the watcher keeps running");
+        CompleteJob(log,"watcher",30);
+        Final(31,"Diagnostic output: Do the tests pass?");
+        Check(Get().state=="yourTurn","A labeled diagnostic question stays out of Waiting");
+        Final(32,"> Do the new icons look good to you?");
+        Check(Get().state=="yourTurn","A quoted request for review stays out of Waiting");
+        Final(33,"Does the layout look right?\nI checked it and fixed the spacing.");
+        Check(Get().state=="yourTurn","A review question answered in the same reply stays out of Waiting");
+        Final(34,"Which tests should run?");
+        Tool(35,"AskUserQuestion","ask_2");
+        Entry(36,"user",new{content="Also check the docs"},"human");
+        Check(Get().state=="question","An unrelated message cannot answer a specific Claude tool request");
+        Result(37,"ask_2");
+        Final(38,"Finished.");
+        Check(Get().state=="yourTurn","Matching Claude answer clears an echoed prose question too");
         var prefs=new PanelOptions();
         Check(!prefs.FrostedGlass && !prefs.SquareCorners && !prefs.HideWindowBorders,"New profiles start with outlined, rounded solid panels");
         prefs.SquareCorners=true;
@@ -672,6 +718,49 @@ internal static class ProfileSmoke {
         Check(PanelOptions.Load(local).HideWindowBorders,"The border preference survives restart");
         prefs.FrostedGlass=false;
         Check(prefs.Save(local) && PanelOptions.Load(local).SquareCorners,"Disabling glass keeps the corner preference");
+    }
+
+    static void CheckFinalRequests(string home){
+        string local=Path.Combine(home,"local");
+        string claude=Claude(Path.Combine(home,".claude"),"Draft");
+        string codex=Codex(Path.Combine(home,".codex"),"Preview");
+        var reader=new MonitorData(home,local,true);
+        int time=0;
+        foreach(var (label,text,expected) in new[]{
+            ("noun subject","Do both options look right to you?","question"),
+            ("short choice","Blue or green?","question"),
+            ("unfamiliar wording","Ship version 2.1 today?","question"),
+            ("formatted question","Ready. **Any objections before we publish?**","question"),
+            ("numbered options","Which version do you prefer?\n\n1. Small\n2. Large","question"),
+            ("bulleted options","Please choose one:\n- Small\n- Large","input"),
+            ("full-width punctuation","この内容でよろしいですか？","question"),
+            ("Arabic punctuation","هل نتابع؟","question"),
+            ("Spanish question","¿Publicamos el cambio?","question"),
+            ("confirmation","Build complete. Please confirm before I continue.","input"),
+            ("explicit blocker","I need your approval before I publish.","input"),
+            ("waiting","I'm waiting for your decision.","input"),
+            ("no decision needed","No further action is required.","yourTurn"),
+            ("optional help","Let me know if you need anything else.","yourTurn"),
+            ("settings directions","Select Settings to get started.","yourTurn"),
+            ("quoted example","Example: Should I deploy?","yourTurn"),
+            ("Markdown quote","> Please approve the draft.","yourTurn"),
+            ("fenced code","~~~text\nShould I proceed?","yourTurn"),
+            ("answered heading","What changed?\n- New icons\n- Better colors","yourTurn"),
+            ("question followed by answer","Can we run the tests? Yes, they passed.","yourTurn"),
+            ("question in a link","https://example.org/query?","yourTurn"),
+            ("no content","???","yourTurn")
+        }){
+            var at=Start.AddSeconds(++time).ToString("o");
+            Append(claude,new{sessionId=ThreadId,timestamp=at,type="assistant",
+                message=new{stop_reason="end_turn",content=new[]{new{type="text",text}}}});
+            Append(codex,new{timestamp=at,type="event_msg",payload=new{type="task_complete",last_agent_message=text}});
+            var rows=reader.Fetch(2).rows;
+            Check(rows.Count==2 && rows.All(r=>r.state==expected),"Both readers handle "+label+" as "+expected);
+            at=Start.AddSeconds(++time).ToString("o");
+            Append(claude,new{sessionId=ThreadId,timestamp=at,type="user",promptSource="human",message=new{content="Continue"}});
+            Append(codex,new{timestamp=at,type="event_msg",payload=new{type="user_message",message="Continue"}});
+            Check(reader.Fetch(2).rows.All(r=>r.state=="working"),"Both readers resume after "+label);
+        }
     }
 
     static void CheckBackground(string home, int jobCount) {
@@ -850,6 +939,7 @@ internal static class ProfileSmoke {
         CheckWidgetOrder(Path.Combine(root, "Widget order"));
         CheckRequestRouting(Path.Combine(root,"Input routing"));
         CheckConcurrentPrompts(Path.Combine(root,"Concurrent prompts"));
+        CheckFinalRequests(Path.Combine(root,"Final requests"));
         DesktopApprovalsSmoke.Check(Path.Combine(root,"Desktop approvals"));
         CodexPromptsSmoke.Check(Path.Combine(root,"Codex prompts"));
         CodexUsageSmoke.Check(Path.Combine(root,"Codex usage"));

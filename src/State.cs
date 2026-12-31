@@ -131,26 +131,30 @@ internal partial class MonitorData {
         try{return Clean(Path.GetFileName(Text(o,"cwd").TrimEnd('\\','/')));}catch{return "";}
     }
     static string FallbackState(string s) {
-        switch(s.ToLowerInvariant().Replace("_","").Replace("-","")) {
+        switch(s.ToLowerInvariant().Replace("_","").Replace("-","").Replace(" ","")) {
           case "working":case "busy":case "running": case "active":return "working";
           case "question":case "askuserquestion":case "requestuserinput":return "question";
           case "plan":case "planreview":case "exitplanmode":return "plan";
           case "input":case "waiting":case "waitingforinput":case "needsinput":case "waitingforuser":case "awaitinginput":
-          case "waitingforuserinput":case "awaitinguserinput":case "needsuserinput":case "blocked":case "requiresaction":return "input";
+          case "waitingforuserinput":case "awaitinguserinput":case "needsuserinput":case "blocked":case "requiresaction":
+          case "requiresuserinput":case "userinputrequired":case "elicitationdialog":case "elicitationurldialog":return "input";
           case "approval":case "needsapproval":case "waitingforapproval":case "awaitingapproval":
-          case "waitingforpermission":case "permission":case "permissionprompt":return "approval";
-          case "completed":case "done":case "finished":return "yourTurn";
+          case "waitingforpermission":case "permission":case "permissionprompt":case "awaitingpermission":
+          case "needsuserapproval":case "requiresapproval":case "approvalrequired":return "approval";
+          case "completed":case "done":case "finished":case "yourturn":return "yourTurn";
           case "error":case "failed":return "error";
           case "interrupted":case "paused":return "interrupted";
           default:return "idle";
         }
     }
-    static string HookState(Obj o){
-        string state=Text(o,"state");
-        if(state=="yourTurn" && Text(o,"detail").StartsWith("Stopped with an error"))return "error";
-        if(state=="yourTurn" || FallbackState(state)=="yourTurn")
-            return QuestionPreview(Text(o,"detail"))!=""?"question":"yourTurn";
-        return FallbackState(state);
+    static (string state,string preview) HookStatus(Obj o){
+        string state=FallbackState(Text(o,"state")),detail=Text(o,"detail");
+        if(state=="yourTurn"){
+            if(detail.StartsWith("Stopped with an error"))return ("error","");
+            var request=FinalRequest(detail);
+            if(request.state!="")return request;
+        }
+        return (state,state is "question" or "yourTurn"?Clean(detail):"");
     }
     static string Action(string tool) {
         switch(tool) {
@@ -326,12 +330,8 @@ internal partial class MonitorData {
         if(DefaultClaudeHome)foreach(string dir in dirs) foreach(string file in Files(dir,"claude-*.json")) {
             var o=Read(file); string id=Text(o,"sessionId");
             if(Text(o,"agent")!="claude"||!Valid(id))continue;
-            var state=HookState(o);
-            var r=new Row {id=id,state=state,host=Text(o,"hostSessionId"),title=Clean(Text(o,"title")),pid=(int)Num(o,"pid"),at=Num(o,"updated")};
-            if(state=="question" || state=="yourTurn"){
-                r.preview=QuestionPreview(Text(o,"detail"));
-                if(r.preview=="")r.preview=Clean(Text(o,"detail"));
-            }
+            var (state,preview)=HookStatus(o);
+            var r=new Row {id=id,state=state,preview=preview,host=Text(o,"hostSessionId"),title=Clean(Text(o,"title")),pid=(int)Num(o,"pid"),at=Num(o,"updated")};
             if(r.title=="")r.title=Project(o);
             if(!hooks.ContainsKey(id)||hooks[id].at<r.at)hooks[id]=r;
         }
