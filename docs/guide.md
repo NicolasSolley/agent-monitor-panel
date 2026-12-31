@@ -27,8 +27,8 @@ The helper backs up the existing configuration before adding hooks to `%USERPROF
 <summary>Sessions, requests and status updates</summary>
 
 <p align="center">
-  <img src="sessions.png" width="326" alt="List with an approval, a plan review, a question and two sessions">
-  <img src="compact.png" width="326" alt="Compact rows for input, approval, questions, plan review, an error, working, done and paused">
+  <img src="sessions.png" width="47%" align="middle" alt="List with an approval, a plan review, a question and two sessions">
+  <img src="compact.png" width="47%" align="middle" alt="Compact rows for input, approval, questions, plan review, an error, working, done and paused">
 </p>
 
 Each session appears once. Requests surface even if you only added usage widgets. Active rows keep their order as replies arrive. A blue arc rotates while the agent works, unless Windows animations are off. A question stays visible even if a background command finishes. Turn on **Question and reply previews** for a short excerpt when available.
@@ -47,8 +47,8 @@ Both readers use structured events when available. They also recognize common di
 <summary>Widgets, token usage and recent activity</summary>
 
 <p align="center">
-  <img src="tracking.png" width="326" alt="Cards layout with a question, an approval, working and finished sessions, status counts and usage limits">
-  <img src="activity.png" width="326" alt="The panel showing Claude output tokens, Codex usage history, token counts and recent activity">
+  <img src="tracking.png" width="47%" align="middle" alt="Cards layout with a question, an approval, working and finished sessions, status counts and usage limits">
+  <img src="activity.png" width="47%" align="middle" alt="The panel showing Claude output tokens, Codex usage history, token counts and recent activity">
 </p>
 
 | Widget | What you can see |
@@ -67,12 +67,12 @@ Both readers use structured events when available. They also recognize common di
 <summary>Usage limits, reset times and refresh rates</summary>
 
 <p align="center">
-  <img src="limits.png" width="326" alt="Claude five-hour and weekly limits side by side">
-  <img src="weekly.png" width="326" alt="A single full-width weekly Codex limit">
+  <img src="limits.png" width="47%" align="middle" alt="Claude five-hour and weekly limits side by side">
+  <img src="weekly.png" width="47%" align="middle" alt="A single full-width weekly Codex limit">
 </p>
 <p align="center">
-  <img src="columns.png" width="326" alt="Claude and Codex in separate columns">
-  <img src="rings.png" width="326" alt="Claude rings with reset times">
+  <img src="columns.png" width="47%" align="middle" alt="Claude and Codex in separate columns">
+  <img src="rings.png" width="47%" align="middle" alt="Claude rings with reset times">
 </p>
 
 **Detailed** gives one limit the full width, places two side by side or shows a column for each agent. **Rings** shows the same readings as circles. Blue means less than 50% used, yellow means 50–89%, and red means 90% or more.
@@ -94,8 +94,8 @@ Claude readings depend on English accessibility labels and a compatible usage me
 </p>
 
 <p align="center">
-  <img src="preview.png" width="384" alt="Controls to add, remove and reorder widgets">
-  <img src="widget-options.png" width="384" alt="Widget headings, empty sections, session details and usage gauges">
+  <img src="preview.png" width="47%" align="middle" alt="Controls to add, remove and reorder widgets">
+  <img src="widget-options.png" width="47%" align="middle" alt="Widget headings, empty sections, session details and usage gauges">
 </p>
 
 Open the gear beside the pin. Hover over a setting name for a short explanation.
@@ -111,8 +111,8 @@ Open the gear beside the pin. Hover over a setting name for a short explanation.
 To recreate the examples, select **Both** in **Agents**. Arrange **Waiting on you**, **Sessions** and **Usage limits** in that order. Hide **Waiting on you** when empty and choose **Detailed** gauges.
 
 <p align="center">
-  <img src="settings.png" width="384" alt="Display settings with the theme, corner shape, glass switch, accent palette and notification sound">
-  <img src="agents.png" width="384" alt="Agent selection, local session information and optional Codex alerts">
+  <img src="settings.png" width="47%" align="middle" alt="Display settings with the theme, corner shape, glass switch, accent palette and notification sound">
+  <img src="agents.png" width="47%" align="middle" alt="Agent selection, local session information and optional Codex alerts">
 </p>
 
 **Display** controls the theme, accent color, sounds, borders and corner shape. **Frosted glass** needs Windows 11 with transparency effects enabled. High contrast keeps the background solid.
