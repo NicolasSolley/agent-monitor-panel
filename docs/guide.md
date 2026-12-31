@@ -89,6 +89,11 @@ Claude readings depend on English accessibility labels and a compatible usage me
 <summary>Layouts, themes and window controls</summary>
 
 <p align="center">
+  <img src="desktop.png" width="676" alt="List shows two running tasks with their titles. Compact shows a pending Codex approval, a working Claude session and a finished Codex task.">
+  <br><sub>List and Compact layouts with the same usage widgets</sub>
+</p>
+
+<p align="center">
   <img src="preview.png" width="384" alt="Controls to add, remove and reorder widgets">
   <img src="widget-options.png" width="384" alt="Widget headings, empty sections, session details and usage gauges">
 </p>
