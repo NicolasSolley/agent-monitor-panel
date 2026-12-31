@@ -1,6 +1,6 @@
 <h1 align="center"><img src="docs/icon.png" width="48" height="48" alt=""><br>Agent Monitor Panel</h1>
 
-<p align="center">Keep Claude Code and Codex in view<br>with a pinned panel for Windows.</p>
+<p align="center">Monitor Claude Code and OpenAI Codex<br>in an always-on-top Windows widget.</p>
 
 <p align="center">
   <img src="docs/demo.gif" width="838" alt="Agent Monitor Panel on Windows. Claude asks a question while Codex keeps testing. When Codex finishes, dismissing the Done card leaves Claude in view.">
@@ -13,9 +13,9 @@
 
 Open **AgentMonitorSetup.exe** and click **Install & open**. Start a local task in Codex or the **Code** tab in Claude Desktop. The panel picks up your sessions automatically. No API key needed.
 
-## Keep your agents in view
+## Monitor multiple AI agents
 
-Pin the panel in a corner and minimize both apps. In these examples, Codex needs approval while Claude keeps working.
+Pin the panel in a corner and minimize your coding apps. Follow one agent or both, see which sessions are still running, and spot finished tasks without switching windows.
 
 <p align="center">
   <img src="docs/desktop-1080p.png" width="838" alt="A 326-pixel-wide panel pinned near the upper right of a simulated 1920 by 1080 desktop while someone writes launch notes.">
@@ -25,17 +25,17 @@ Pin the panel in a corner and minimize both apps. In these examples, Codex needs
   <img src="docs/adventure.jpg" width="838" alt="In a fullscreen game mockup, the pinned panel at the top right shows a Codex approval, active and completed sessions, and usage limits.">
 </p>
 
-## See who needs you
+## Catch questions and approvals
 
-**Waiting on you** brings questions, approvals and errors to the top, even while other work continues. Click a request to answer in the original app. Clear a **Done** row with **×**. It returns when work resumes.
+**Waiting on you** puts questions, permission requests and errors at the top, even while background tasks run. Click a request to open the original app. Turn on sound alerts to hear when a session needs you or finishes.
 
 <p align="center">
   <img src="docs/session-layouts.png" width="676" alt="The same four sessions side by side in Cards with a question preview and Compact with status counts and recent activity.">
 </p>
 
-## Track usage and reset times
+## Track usage limits
 
-Follow one agent or both. Use **Settings → Widgets** to arrange your panel, switch between bars and rings, or add usage history and token counts.
+See five-hour and weekly limits with reset times when available. In **Settings → Widgets**, choose bars or rings and add usage history or token counts.
 
 <p align="center">
   <img src="docs/usage-layouts.png" width="676" alt="Side-by-side views of usage limits. Bars show Claude and Codex together. Rings show Claude alone with the latest token counts.">

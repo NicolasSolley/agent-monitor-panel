@@ -1,10 +1,17 @@
-# Agent Monitor Panel guide
+# Agent Monitor Panel for Windows
 
 [Back to the overview](../README.md) · [Download for Windows](https://github.com/NicolasSolley/agent-monitor-panel/releases/latest/download/AgentMonitorSetup.exe)
 
 Open **AgentMonitorSetup.exe** and choose **Install & open**. Setup adds a desktop shortcut for your Windows account. You can minimize Claude Desktop or Codex and leave the panel pinned.
 
 Local monitoring uses your Windows profile without a separate login or API key. Start a Code session in Claude Desktop or a local Codex task. Regular Claude and ChatGPT chats and cloud-only tasks are outside the panel.
+
+## Monitor Claude Code and OpenAI Codex
+
+- **Track multiple sessions.** Choose **Settings → Agents → Both** to follow Claude Code and Codex in one always-on-top desktop widget. You can also select either agent on its own.
+- **Hear when an agent needs you.** In **Settings → Display**, enable **Sound when needed or done**. Click a question or approval request to return to the original app.
+- **Check rate limits.** Add **Usage limits** in **Settings → Widgets** for reported five-hour and weekly percentages and reset times. Add **Token usage** for input and output counts.
+- **Clear a finished task.** Click **×** beside **Done**. The session returns when work resumes.
 
 ## Optional alerts
 
