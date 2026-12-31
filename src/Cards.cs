@@ -172,7 +172,7 @@ partial class PanelWindow {
     void UsageWindow(StackPanel cell,string name,string period,Meter m){
         string used=m==null?"—":m.DisplayPercent+"%";
         string left=m==null?"—":TimeLeft(m.reset-MonitorData.Now);
-        string description=name+" · "+period+" · "+(m==null?"Usage unavailable":
+        string description=name+" · "+period+" · "+(m==null?"Waiting for update":
             used+" used · Resets in "+left);
         cell.Background=Brushes.Transparent;
         System.Windows.Automation.AutomationProperties.SetName(cell,description);
@@ -180,7 +180,7 @@ partial class PanelWindow {
             cell.HorizontalAlignment=HorizontalAlignment.Center;
             cell.Children.Add(Ring(m));
             var label=Text(period,12,Fg,true);label.HorizontalAlignment=HorizontalAlignment.Center;cell.Children.Add(label);
-            var reset=Text(m==null?"—":"Resets in "+left,11,Muted,false);
+            var reset=Text(m==null?"Waiting for update":"Resets in "+left,11,Muted,false);
             reset.HorizontalAlignment=HorizontalAlignment.Center;cell.Children.Add(reset);
             return;
         }
@@ -190,7 +190,7 @@ partial class PanelWindow {
         line.Children.Add(Text(period,13,Fg,true));
         cell.Children.Add(line);
         cell.Children.Add(Track(m));
-        if(m!=null)cell.Children.Add(ResetTime(left));
+        cell.Children.Add(m==null?Text("Waiting for update",11,Muted,false):ResetTime(left));
     }
     void UsageLimits(StackPanel p,List<Account> accounts){
         if(accounts.Count==0)return;
@@ -206,7 +206,7 @@ partial class PanelWindow {
                 Padding=new Thickness(splitAgents&&!first?10:0,0,splitAgents&&!lastProvider?10:0,0),
                 Margin=new Thickness(0,0,0,!splitAgents&&!lastProvider?8:3)};
             providers.Children.Add(frame);
-            var windows=account.limits.Where(m=>m.reset>now).OrderBy(m=>m.minutes).ToList();
+            var windows=account.VisibleLimits(now);
             Label(col,account.name);
             if(windows.Count==0){
                 Hint(col,account.name=="Claude" && opt.DesktopMeters && reader.DefaultClaudeHome
@@ -217,10 +217,10 @@ partial class PanelWindow {
             var grid=new UniformGrid{Columns=splitAgents?1:Math.Min(2,windows.Count),Margin=new Thickness(-5,0,-5,0)};
             col.Children.Add(grid);
             // Providers and plans may report different sets of active windows.
-            foreach(var meter in windows){
+            foreach(var (label,meter) in windows){
                 var cell=new StackPanel{Margin=new Thickness(5,grid.Children.Count>=grid.Columns?6:0,5,0)};
                 grid.Children.Add(cell);
-                UsageWindow(cell,account.name,meter.minutes==300?"5h":meter.Label,meter);
+                UsageWindow(cell,account.name,label,meter);
             }
         }
     }
@@ -284,7 +284,7 @@ partial class PanelWindow {
         // A provider may revise one window while the latest timestamp stays unchanged.
         string windows=String.Join("|",a.limits.Where(m=>m.reset>now)
             .Select(m=>String.Join(":",m.minutes,m.percent,m.reset,m.at)));
-        return String.Join("/",a.name,a.tokens==null?0:a.tokens.at,a.recent.Count,a.series.Count,windows);
+        return String.Join("/",a.name,a.tokens==null?0:a.tokens.at,a.recent.Count,a.series.Count,a.fiveHourSeen,windows);
     }
     void Render(){
         var rows=current.rows.Where(opt.ShowRow).ToList();

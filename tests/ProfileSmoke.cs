@@ -424,6 +424,10 @@ internal static class ProfileSmoke {
             "Two exposed meters suppress unnecessary menu requests");
         Check(!gate.Due(1,false,true,360) && !gate.Due(1,true,true,363) && !gate.Due(2,true,true,366)
               && gate.Due(2,true,true,369),"Restoring or restarting Claude resets the minimized window checks");
+        var retry = new DesktopUsage.RefreshGate();
+        Check(!retry.Due(1,true,true,0,false) && !retry.Due(1,true,true,3,false) &&
+              retry.Due(1,true,true,6,true) && !retry.Due(1,true,true,9,true),
+              "An unavailable usage button does not consume the background refresh");
         var now = new DateTime(2026, 1, 7, 23, 30, 0, DateTimeKind.Local); // Wednesday
         var thursday = new DateTime(2026, 1, 8, 2, 10, 0, DateTimeKind.Local);
         var saturday = new DateTime(2026, 1, 10, 7, 0, 0, DateTimeKind.Local);
@@ -464,6 +468,15 @@ internal static class ProfileSmoke {
               "Invalid reset times are rejected");
         Check(DesktopUsage.ParseMeter(session, 12, sessionReset, thursday.AddMinutes(1)) == null,
               "An expired five-hour reset cannot roll forward to next week");
+        Check(DesktopUsage.IsUsageButton("Usage: 5-hour limit: 99%, Resets Thu 2:10 AM") &&
+              DesktopUsage.IsUsageButton("Usage: Weekly · all models: 73%, Resets Sat 7:00 AM") &&
+              !DesktopUsage.IsUsageButton("Usage: Storage: 55%, Resets Thu 2:10 AM"),
+              "Only recognized Claude controls can refresh even when the old timestamp expires");
+        var after = thursday.AddMinutes(2);
+        var zero = DesktopUsage.ParseMeter(session,0,"Resets at 7:10 AM",after);
+        Check(zero!=null && zero.percent==0 && zero.minutes==300 &&
+              zero.reset==(thursday.AddHours(5).ToUniversalTime()-epoch).TotalSeconds,
+              "A confirmed zero percent starts a new Claude five-hour window");
     }
 
     static void Append(string log, object entry) {
@@ -732,10 +745,12 @@ internal static class ProfileSmoke {
                   "Usage gauge color in dark and light mode at "+percent+"%");
         }
         PlacementSmoke.Check();
+        InstallSmoke.Check(Path.Combine(root, "Setup \u03a9"));
         CheckViewSettings(Path.Combine(root, "View preferences"));
         CheckWidgetOrder(Path.Combine(root, "Widget order"));
         CheckRequestRouting(Path.Combine(root,"Input routing"));
         CheckConcurrentPrompts(Path.Combine(root,"Concurrent prompts"));
+        DesktopApprovalsSmoke.Check(Path.Combine(root,"Desktop approvals"));
         CodexPromptsSmoke.Check(Path.Combine(root,"Codex prompts"));
         CodexUsageSmoke.Check(Path.Combine(root,"Codex usage"));
         CheckWaitingFolds(Path.Combine(root, "Widget preferences"));
@@ -757,6 +772,24 @@ internal static class ProfileSmoke {
               "Saved percentages round-trip with both reset times");
         Check(DesktopUsage.Load(prefsOne,123456,Epoch+8100).Single().minutes==10080,
               "Expired five-hour readings disappear independently");
+        var weeklyOnly=DesktopUsage.Load(prefsOne,123456,Epoch+8100,out double seen);
+        var rolling=new Account{name="Claude",limits=weeklyOnly,fiveHourSeen=seen>0};
+        var waiting=rolling.VisibleLimits(Epoch+8100);
+        Check(waiting.Count==2 && waiting[0].label=="5h" && waiting[0].reading==null &&
+              waiting[1].reading.percent==56 && rolling.limits.Count==1,
+              "Reset keeps the Claude row without displaying an expired or invented value");
+        DesktopUsage.Save(prefsOne,123456,weeklyOnly,seen);
+        DesktopUsage.Load(prefsOne,123456,Epoch+8200,out double seenAgain);
+        DesktopUsage.Load(prefsOne,888,Epoch+8200,out double different);
+        Check(seenAgain==seen && seen>0 && different==0,
+              "Weekly-only saves preserve five-hour availability just for this instance");
+        Check(new Account{name="Codex",limits=weeklyOnly}.VisibleLimits(Epoch+8200).Count==1 &&
+              new Account{name="Claude",limits=weeklyOnly}.VisibleLimits(Epoch+8200).Count==1,
+              "No extra gauges for plans with only a weekly reading");
+        rolling.limits.Add(new Meter{minutes=300,percent=0,at=Epoch+8200,reset=Epoch+26000});
+        var resumed=rolling.VisibleLimits(Epoch+8300);
+        Check(resumed.Count==2 && resumed[0].reading.percent==0 && resumed[1].reading.percent==56,
+              "A fresh five-hour reading replaces the waiting state and keeps the week");
         Check(!DesktopUsage.Load(prefsTwo,123456,Epoch+60).Any() && !DesktopUsage.Load(prefsOne,654321,Epoch+60).Any(),
               "Other profiles and new app instances do not inherit saved usage");
         CheckBackground(Path.Combine(root, "Two jobs"), 2);
@@ -764,6 +797,7 @@ internal static class ProfileSmoke {
         CheckBackground(Path.Combine(root, "Approval during job"), 1);
     }
 
+    [STAThread]
     public static int Main() {
         try {
             Run(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Guid.NewGuid().ToString("N")));

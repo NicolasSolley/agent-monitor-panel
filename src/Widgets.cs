@@ -218,6 +218,14 @@ internal class Account {
     public Sample tokens;
     public List<Sample> recent=new List<Sample>();
     public List<Meter> limits=new List<Meter>();
+    public bool fiveHourSeen;
+    public List<(string label,Meter reading)> VisibleLimits(double now) {
+        var visible=limits.Where(m=>m.reset>now).OrderBy(m=>m.minutes)
+            .Select(m=>(label:m.minutes==300?"5h":m.Label,reading:m)).ToList();
+        if(name=="Claude" && fiveHourSeen && !visible.Any(w=>w.reading.minutes==300))
+            visible.Insert(0,("5h",null));
+        return visible;
+    }
     public Dictionary<int,List<Meter>> series=new Dictionary<int,List<Meter>>();
     public void Add(double pct,double mins,double reset,double at,bool historical=false) {
         if(at<=0||!double.IsFinite(pct)||pct<0||pct>100||mins<=0||mins>530000||reset<=at||at>MonitorData.Now+90)return;
@@ -396,6 +404,7 @@ internal partial class MonitorData {
             }
             byId[id]=r;
         }
+        DesktopReviews(byId,now);
         b.rows.AddRange(byId.Values);
     }
     public Board Fetch(int selected) {

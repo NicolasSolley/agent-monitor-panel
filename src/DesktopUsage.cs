@@ -21,12 +21,12 @@ internal sealed class DesktopUsage {
         long instance;
         double next;
         bool minimized;
-        public bool Due(long key,bool inBackground,bool missing,double now){
+        public bool Due(long key,bool inBackground,bool missing,double now,bool canOpen=true){
             if(instance!=key){instance=key;minimized=false;next=0;}
             bool settled=inBackground && minimized;
             minimized=inBackground;
             if(!missing){next=now+60;return false;}
-            if(!settled || now<next)return false;
+            if(!canOpen || !settled || now<next)return false;
             next=now+60;
             return true;
         }
@@ -36,13 +36,18 @@ internal sealed class DesktopUsage {
     static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
     readonly List<Meter> readings=new List<Meter>();
     readonly List<Meter> history=new List<Meter>();
-    double nextCheck;
+    double nextCheck, lastFiveHour;
     long instance;
     Task<Reading> pending;
     sealed class Reading {
         public long instance;
         public List<Meter> values=new List<Meter>();
     }
+    // The usage button can still open both gauges while its own reset time is stale.
+    internal static bool IsUsageButton(string label) =>
+        !String.IsNullOrEmpty(label) && label.Length<=210 &&
+        Regex.IsMatch(label,@"^Usage:\s*(5[-‑ ]hour limit|Weekly\s*[·•]\s*all models):", RegexOptions.IgnoreCase);
+
     internal static Meter ParseButton(string label,DateTime nowLocal){
         if(String.IsNullOrEmpty(label) || label.Length>210)return null;
         var match=Regex.Match(label,@"^Usage:\s*([^:]+):\s*(\d{1,3}(?:\.\d+)?)%\s*,\s*(Resets\s+.+)$",RegexOptions.IgnoreCase);
@@ -140,16 +145,17 @@ internal sealed class DesktopUsage {
             var sidebars=window.FindAll(TreeScope.Descendants,Named("Sidebar"));
             foreach(AutomationElement sidebar in sidebars){
                 foreach(AutomationElement button in sidebar.FindAll(TreeScope.Descendants,IsType(ControlType.Button))){
-                    var m=ParseButton(button.Current.Name,now);
-                    if(m==null)continue;
+                    string label=button.Current.Name;
+                    if(!IsUsageButton(label))continue;
                     candidate=button;
                     matches++;
-                    if(!result.values.Any(x=>x.minutes==m.minutes))result.values.Add(m);
+                    var m=ParseButton(label,now);
+                    if(m!=null && !result.values.Any(x=>x.minutes==m.minutes))result.values.Add(m);
                 }
             }
         }
-        if(refresh.Due(key,InBackground(handle),result.values.Count<2,MonitorData.Now) &&
-           usage==null && matches==1){
+        if(refresh.Due(key,InBackground(handle),result.values.Count<2,MonitorData.Now,
+                       usage==null && matches==1 && candidate.Current.IsEnabled)){
             try{RefreshMinimized(handle,window,candidate,result);}
             catch(ElementNotAvailableException){}
             catch(InvalidOperationException){}
@@ -179,28 +185,34 @@ internal sealed class DesktopUsage {
     internal sealed class Stored {
         public long instance;
         public Meter[] meters;
+        public double lastFiveHour;
     }
-    internal static List<Meter> Load(string root,long key,double now) {
+    internal static List<Meter> Load(string root,long key,double now) => Load(root,key,now,out _);
+    internal static List<Meter> Load(string root,long key,double now,out double lastFiveHour) {
+        lastFiveHour=0;
         var answer=new List<Meter>();
         try {
             var file=new FileInfo(Path.Combine(root,"panel-usage.json"));
             if(key<=0||!file.Exists||file.Length>8192)return answer;
             var previous=JsonSerializer.Deserialize<Stored>(File.ReadAllText(file.FullName),PanelJson.Fields);
             if(previous==null||key!=previous.instance||previous.meters==null)return answer;
+            if(previous.lastFiveHour>0 && previous.lastFiveHour<=now+5 && previous.lastFiveHour>=now-86400)
+                lastFiveHour=previous.lastFiveHour;
             foreach(var m in previous.meters){
                 if(m==null||!double.IsFinite(m.reset)||!double.IsFinite(m.at)||!double.IsFinite(m.percent)||
-                   m.reset<=now||m.at>now+5||m.at<now-86400||m.percent<0||m.percent>100||
+                   m.reset<=m.at||m.at>now+5||m.at<now-86400||m.percent<0||m.percent>100||
                    (m.minutes!=300&&m.minutes!=10080)||m.reset-m.at>m.minutes*60+60)continue;
-                if(!answer.Any(x=>x.minutes==m.minutes))answer.Add(m);
+                if(m.minutes==300)lastFiveHour=Math.Max(lastFiveHour,m.at);
+                if(m.reset>now && !answer.Any(x=>x.minutes==m.minutes))answer.Add(m);
             }
         }catch(Exception){}
         return answer;
     }
-    internal static void Save(string root,long key,List<Meter> values){
+    internal static void Save(string root,long key,List<Meter> values,double lastFiveHour=0){
         try{
             Directory.CreateDirectory(root);
             string file=Path.Combine(root,"panel-usage.json"),temp=file+".tmp";
-            var data=new Stored{instance=key,meters=values.ToArray()};
+            var data=new Stored{instance=key,meters=values.ToArray(),lastFiveHour=lastFiveHour};
             File.WriteAllText(temp,JsonSerializer.Serialize(data,PanelJson.Fields));
             if(File.Exists(file))File.Replace(temp,file,null);else File.Move(temp,file);
         }catch(Exception){}
@@ -215,10 +227,12 @@ internal sealed class DesktopUsage {
             pending=null;
             if(found!=null && found.instance!=0){
                 if(instance!=found.instance){
-                    instance=found.instance;readings.Clear();history.Clear();readings.AddRange(Load(root,instance,now));
+                    instance=found.instance;readings.Clear();history.Clear();readings.AddRange(Load(root,instance,now,out lastFiveHour));
                 }
                 bool save=false;
                 foreach(var value in found.values){
+                    if(value.reset<=now)continue;
+                    if(value.minutes==300)lastFiveHour=value.at;
                     var old=readings.FirstOrDefault(x=>x.minutes==value.minutes);
                     if(old!=null && old.percent==value.percent && old.reset==value.reset && value.at-old.at<60)continue;
                     if(old!=null && (old.percent!=value.percent || old.reset!=value.reset ||
@@ -226,7 +240,7 @@ internal sealed class DesktopUsage {
                     readings.RemoveAll(x=>x.minutes==value.minutes);
                     readings.Add(value);save=true;
                 }
-                if(save)Save(root,instance,readings);
+                if(save)Save(root,instance,readings.Where(m=>m.reset>now).ToList(),lastFiveHour);
             }
         }
         if(pending==null && now>=nextCheck){
@@ -236,6 +250,8 @@ internal sealed class DesktopUsage {
         readings.RemoveAll(m=>m.reset<=now||m.at<now-86400);
         history.RemoveAll(m=>m.at<now-86400);
         if(history.Count>720)history.RemoveRange(0,history.Count-720);
+        // Preserve the slot across resets without reusing expired usage or assuming 0%.
+        account.fiveHourSeen=lastFiveHour>0 && lastFiveHour>=now-86400;
         foreach(var m in history)account.Add(m.percent,m.minutes,m.reset,m.at,true);
         foreach(var m in readings)account.Add(m.percent,m.minutes,m.reset,m.at);
         account.limits=account.limits.OrderBy(m=>m.minutes).ToList();

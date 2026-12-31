@@ -9,4 +9,14 @@
     <ApplicationIcon>../assets/Panel.ico</ApplicationIcon>
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(PublishSingleFile)' == 'true' and '$(SelfContained)' == 'true'">
+    <AssemblyName>AgentMonitorSetup</AssemblyName>
+    <DefineConstants>$(DefineConstants);PANEL_INSTALLER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="../assets/Panel.ico" Link="Panel.ico" />
+    <EmbeddedResource Include="../LICENSE" LogicalName="Panel.License" />
+    <Compile Include="../setup/Install.cs;../setup/InstallWindow.cs" />
+    <Page Include="../setup/InstallWindow.xaml" Link="InstallWindow.xaml" />
+  </ItemGroup>
 </Project>

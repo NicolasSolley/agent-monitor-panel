@@ -1,11 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <StartupObject>ProfileSmoke</StartupObject>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/Prompts.cs;../src/CodexPrompts.cs;../src/State.cs;../src/Widgets.cs;../src/DesktopUsage.cs;../src/SettingsPlacement.cs;../src/Json.cs" />
+    <Compile Include="../src/Prompts.cs;../src/CodexPrompts.cs;../src/DesktopApprovals.cs;../src/State.cs;../src/Widgets.cs;../src/DesktopUsage.cs;../src/SettingsPlacement.cs;../src/Json.cs" />
+    <Compile Include="../setup/Install.cs" />
+    <EmbeddedResource Include="../LICENSE" LogicalName="Panel.License" />
   </ItemGroup>
 </Project>

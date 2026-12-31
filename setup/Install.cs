@@ -1,4 +1,5 @@
 // Install per user. The panel runs offline without any optional hooks.
+#nullable enable
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -9,17 +10,13 @@ using System.Security.Cryptography;
 using System.Text;
 
 internal static class Install {
-    const string Url = "https://github.com/paveler/agent-monitor/releases/download/win-v0.1.0/AgentMonitor-0.1.0-portable.exe";
+    internal const string Url = "https://github.com/paveler/agent-monitor/releases/download/win-v0.1.0/AgentMonitor-0.1.0-portable.exe";
     const string Sha = "C9C31C44BD3B325CC4B01E0B3EFE54242B21AF9B5AA525EA678A1BBF0449AE76";
-    const string AppName = "ClaudePanel.exe";
-    static readonly string Root = AppContext.BaseDirectory;
-
-    static bool Ask(string question) {
-        Console.Write(question + " [y/N] ");
-        string answer = (Console.ReadLine() ?? "").Trim();
-        return answer.Equals("y", StringComparison.OrdinalIgnoreCase)
-            || answer.Equals("yes", StringComparison.OrdinalIgnoreCase);
-    }
+    internal const string PanelMutex = @"Local\AgentMonitor_Claude_Panel_v1";
+    internal const string AppName = "ClaudePanel.exe";
+    internal static bool IsInstalled(string sourceExe, string local) =>
+        string.Equals(Path.GetFullPath(sourceExe), Path.GetFullPath(Path.Combine(local, AppName)),
+                      StringComparison.OrdinalIgnoreCase);
 
     static string Hash(string path) {
         using var stream = File.OpenRead(path);
@@ -42,9 +39,9 @@ internal static class Install {
         Directory.CreateDirectory(bin);
         string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
-            Console.WriteLine("Downloading the optional hook handler.");
             using (var client = new HttpClient())
             using (var request = new HttpRequestMessage(HttpMethod.Get, Url)) {
+                client.Timeout = TimeSpan.FromSeconds(45);
                 request.Headers.UserAgent.ParseAdd("Agent-Monitor-Panel-Setup");
                 using var response = client.Send(request);
                 response.EnsureSuccessStatusCode();
@@ -69,40 +66,37 @@ internal static class Install {
           catch (IOException) { return false; }
     }
 
-    internal static void OfferHooks(string home, string local, string agent) {
-        string label = agent == "codex" ? "Codex" : "Claude Code";
+    static string Config(string home, string agent) => agent switch {
+        "claude" => Path.Combine(home, ".claude", "settings.json"),
+        "codex" => Path.Combine(home, ".codex", "hooks.json"),
+        _ => throw new ArgumentOutOfRangeException(nameof(agent))
+    };
+
+    static bool Registered(string config, string agent) {
+        if (!File.Exists(config)) return false;
+        string text = File.ReadAllText(config);
+        return text.Contains("agent-monitor.exe", StringComparison.OrdinalIgnoreCase)
+            && text.Contains("--hook " + agent, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool CanOffer(string home, string local, string agent, string? custom) {
+        var config = Config(home, agent);
+        var folder = Path.GetDirectoryName(config)!;
+        if (!UsesDefaultFolder(folder, custom) || !Directory.Exists(folder)) return false;
+        return !File.Exists(Path.Combine(local, "bin", "agent-monitor.exe")) || !Registered(config, agent);
+    }
+
+    // Called only for agents explicitly selected in the installer.
+    internal static void Connect(string home, string local, string agent) {
         string env = agent == "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
-        string folder = Path.Combine(home, "." + agent);
-        string? custom = Environment.GetEnvironmentVariable(env);
-        if (!UsesDefaultFolder(folder,custom)) {
-            Console.WriteLine("Keeping " + label + " in read-only mode because " + env + " is customized.");
-            return;
-        }
-        if (!Directory.Exists(folder)) return;
-        var config = Path.Combine(folder, agent == "codex" ? "hooks.json" : "settings.json");
-        var binary = Path.Combine(local, "bin", "agent-monitor.exe");
-        bool existing = File.Exists(config) && File.ReadAllText(config).IndexOf("agent-monitor.exe",StringComparison.OrdinalIgnoreCase)>=0;
-        if (existing && File.Exists(binary)) {
-            Console.WriteLine(label + " already has Agent Monitor settings. Leaving them alone.");
-            return;
-        }
-        Console.WriteLine();
-        Console.WriteLine(label + " detected. Optional hooks report approvals and turn changes.");
-        Console.WriteLine("They can save session titles, paths and message excerpts to this Windows profile.");
-        if (!File.Exists(binary))
-            Console.WriteLine("Setup will verify the SHA-256 digest of the unsigned hook handler from " + Url);
-        if (existing) {
-            if (Ask("Restore the missing Agent Monitor handler?")) Handler(local);
-            return;
-        }
-        Console.WriteLine("The handler will add hooks to " + config + " and back up any existing file.");
-        if (!Ask("Connect " + label + " alerts?")) return;
+        var config = Config(home, agent);
+        if (!CanOffer(home, local, agent, Environment.GetEnvironmentVariable(env))) return;
         var handler = Handler(local);
+        if (Registered(config, agent)) return;
         // Preserve the last backup before the handler writes a new one.
         if (File.Exists(config + ".agentmonitor-backup")) {
             var copy = config + "." + Guid.NewGuid().ToString("N") + ".agentmonitor-backup";
             File.Copy(config + ".agentmonitor-backup", copy, false);
-            Console.WriteLine("Prior backup retained at " + copy);
         }
         Verify(handler);
         var start = new ProcessStartInfo(handler,"--connect " + agent) {
@@ -112,23 +106,27 @@ internal static class Install {
             if (proc == null || !proc.WaitForExit(15000) || proc.ExitCode != 0)
                 throw new IOException("Unable to confirm connection. Check AgentMonitor\\app.log.");
         }
-        if (!File.Exists(config) || File.ReadAllText(config).IndexOf("--hook " + agent,StringComparison.OrdinalIgnoreCase)<0)
+        if (!Registered(config, agent))
             throw new IOException("No matching hook was found after setup. Check " + config);
-        Console.WriteLine(agent == "codex" ? "Review the new hooks in Codex Settings before they can run." : "Start a new Claude Code session to load the hooks.");
     }
 
-    internal static string InstallFiles(string source, string local) {
+    internal static string InstallFiles(string sourceExe, string local) {
+        if (!File.Exists(sourceExe)) throw new FileNotFoundException("Could not find the installer.", sourceExe);
         Directory.CreateDirectory(local);
         string dest = Path.Combine(local,AppName);
-        string build = Path.Combine(source,AppName);
-        if (File.Exists(dest) && Hash(build)==Hash(dest)) return dest;
+        using (var license = typeof(Install).Assembly.GetManifestResourceStream("Panel.License")
+                           ?? throw new IOException("Missing license file."))
+        using (var output = File.Create(Path.Combine(local, "AgentMonitor-Panel-LICENSE.txt")))
+            license.CopyTo(output);
+        if (File.Exists(dest) && Hash(sourceExe)==Hash(dest)) return dest;
         string stage = Path.Combine(local,"panel-" + Guid.NewGuid().ToString("N") + ".tmp");
         try {
-            File.Copy(build,stage,false);
+            // Install the running bundle, including its runtime and license.
+            File.Copy(sourceExe,stage,false);
+            if (Hash(stage) != Hash(sourceExe)) throw new IOException("Copy verification failed. Please try again.");
             if (File.Exists(dest)) {
                 string backup = dest + "." + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + ".bak";
                 File.Replace(stage,dest,backup);
-                Console.WriteLine("Saved the previous panel at " + backup);
             } else File.Move(stage,dest);
         } finally {
             if (File.Exists(stage)) File.Delete(stage);
@@ -184,39 +182,6 @@ internal static class Install {
             persist.Save(file, true);
         } finally {
             Marshal.FinalReleaseComObject(link);
-        }
-        Console.WriteLine("Desktop shortcut created.");
-    }
-
-    [STAThread] public static int Main() {
-        try {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            if (String.IsNullOrEmpty(home) || String.IsNullOrEmpty(appData))
-                throw new IOException("Windows could not determine the current user profile.");
-            var local = Path.Combine(appData,"AgentMonitor");
-            Console.WriteLine("Installing the display for this Windows user only.");
-            var exe = InstallFiles(Root,local);
-            Console.WriteLine("Panel installed at " + exe);
-            var license = Path.Combine(Root,"LICENSE");
-            if (File.Exists(license)) File.Copy(license,Path.Combine(local,"AgentMonitor-Panel-LICENSE.txt"),true);
-            Console.WriteLine("Local sessions are detected automatically. Press Enter to skip optional hooks.");
-            foreach (var agent in new[]{"claude","codex"}) {
-                try {OfferHooks(home,local,agent);}
-                catch (Exception ex) {Console.WriteLine("Optional " + agent + " connection skipped. " + ex.Message);}
-            }
-            try {Shortcut(desktop,exe);}
-            catch(Exception ex) {Console.WriteLine("Could not create shortcut. " + ex.Message);}
-            using var panel = Process.Start(new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=local})
-                ?? throw new IOException("Could not start the panel.");
-            Console.WriteLine("Panel started. Press Enter to finish.");
-            Console.ReadLine();
-            return 0;
-        } catch(Exception ex) {
-            Console.Error.WriteLine(ex.Message);
-            Console.Error.WriteLine("If the panel is already open, close it and try setup again.");
-            return 1;
         }
     }
 }

@@ -410,8 +410,24 @@ partial class PanelWindow : Window {
         RefreshSettings();
     }
     [STAThread] public static void Main(){
-        bool fresh;
-        using(var mutex=new Mutex(true,"Local\\AgentMonitor_Claude_Panel_v1",out fresh)){
+#if PANEL_INSTALLER
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        string source = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(home) || string.IsNullOrEmpty(appData) || string.IsNullOrEmpty(source)) {
+            MessageBox.Show("Windows couldn't find your profile or the installer.", "Agent Monitor Setup");
+            return;
+        }
+        string local = P.Combine(appData, "AgentMonitor");
+        if (!Install.IsInstalled(source, local)) {
+            // The installed copy must be able to take the panel mutex before setup exits.
+            using var setup = new Mutex(true, @"Local\AgentMonitor_Panel_Setup_v1", out bool first);
+            if (first) new Application().Run(new InstallWindow(home, local, desktop, source));
+            return;
+        }
+#endif
+        using(var mutex=new Mutex(true,Install.PanelMutex,out bool fresh)){
             if(!fresh)return;
             new Application().Run(new PanelWindow());
         }

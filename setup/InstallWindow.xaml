@@ -1,0 +1,44 @@
+<Window x:Class="InstallWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Agent Monitor Setup" Icon="/Panel.ico" ThemeMode="Dark"
+        WindowStartupLocation="CenterScreen" ResizeMode="NoResize"
+        SizeToContent="Height" Width="446" Background="#212226"
+        FontFamily="Segoe UI" FontSize="14" Foreground="#F5F6F8"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <Grid Background="#212226">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="26,24,26,22">
+                <StackPanel Orientation="Horizontal">
+                    <Image Source="/Panel.ico" Width="46" Height="46" Margin="0,0,14,0"/>
+                    <TextBlock FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center">Agent Monitor Panel</TextBlock>
+                </StackPanel>
+                <TextBlock x:Name="Intro" Margin="0,18,0,0" LineHeight="21" TextWrapping="Wrap">Claude Code and Codex sessions appear automatically as you work.</TextBlock>
+                <TextBlock x:Name="ShortcutNote" Foreground="#BABEC8" Margin="0,8,0,0" TextWrapping="Wrap">Includes a desktop shortcut for this Windows account.</TextBlock>
+                <Expander x:Name="Alerts" Margin="0,20,0,0" Header="Optional alerts" HorizontalContentAlignment="Stretch">
+                    <StackPanel>
+                        <TextBlock TextWrapping="Wrap" LineHeight="19">Get extra alerts for approvals and turn changes.</TextBlock>
+                        <WrapPanel Margin="0,6,0,6">
+                            <CheckBox x:Name="Claude" Content="Claude Code" Cursor="Hand" Margin="0,0,24,0"/>
+                            <CheckBox x:Name="Codex" Content="Codex" Cursor="Hand"/>
+                        </WrapPanel>
+                        <TextBlock TextWrapping="Wrap" FontSize="12" LineHeight="17" Foreground="#C4C7D0">For selected agents, setup backs up your settings and adds hooks. An unsigned helper can save session titles, paths and message excerpts on this PC.</TextBlock>
+                        <TextBlock x:Name="Download" Margin="0,7,0,0" FontSize="12" TextWrapping="Wrap" Foreground="#A4C9FF"/>
+                    </StackPanel>
+                </Expander>
+                <TextBlock x:Name="Notice" Margin="0,12,0,0" TextWrapping="Wrap" Visibility="Collapsed"
+                           Foreground="#FFCF83" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+        </ScrollViewer>
+        <Border Grid.Row="1" Background="#1C1D20" BorderBrush="#37383D" BorderThickness="0,1,0,0" Padding="26,16">
+            <Button x:Name="Start" Click="RunSetup" IsDefault="True" Cursor="Hand"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="40"
+                    Background="#2766C9" BorderThickness="0" Foreground="White" FontWeight="SemiBold"
+                    Content="Install &amp; open"/>
+        </Border>
+    </Grid>
+</Window>

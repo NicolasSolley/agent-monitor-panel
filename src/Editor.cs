@@ -358,7 +358,7 @@ partial class PanelWindow {
             if(opt.Agent!=1){
                 if(reader.InvalidClaudePath)p.Children.Add(Para("Set CLAUDE_CONFIG_DIR to an absolute local folder and restart the panel.",12.5,Accent));
                 else if(!reader.DefaultClaudeHome)p.Children.Add(Para("Using CLAUDE_CONFIG_DIR. Automatic hook setup requires the default Claude folder.",12.5,Muted));
-                else p.Children.Add(Para("For optional Claude approval alerts, run Setup.cmd in your copy of the project.",12.5,Muted));
+                else p.Children.Add(Para("For optional Claude approval alerts, reopen AgentMonitorSetup.exe.",12.5,Muted));
             }
             if(opt.Agent!=0){
                 p.Children.Add(Caption("CODEX ALERTS"));
@@ -371,7 +371,7 @@ partial class PanelWindow {
                     Explain(connect,SettingDescription("Connect Codex alerts…"));
                     p.Children.Add(Space(7));p.Children.Add(connect);
                 }
-                else p.Children.Add(Para("Local status may lag. For approval alerts, run Setup.cmd in your copy of the project and review the hooks in Codex settings.",12.5,Muted));
+                else p.Children.Add(Para("Local status may lag. For approval alerts, reopen AgentMonitorSetup.exe and review the hooks in Codex settings.",12.5,Muted));
             }
             p.Children.Add(Space(8));
         }
