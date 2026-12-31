@@ -230,7 +230,10 @@ partial class PanelWindow {
             p.Children.Add(captionBar);return;
         }
         if(period==0){Label(p,a.name,0);Hint(p,"No usage samples in the last 24 hours.");return;}
-        var points=a.series[period].OrderBy(x=>x.at).ToList();
+        var samples=a.series[period];
+        // Parallel workers can report thousands of samples on a 24-hour plot.
+        // Keep the newest value per five-minute interval and compute the peak from all samples.
+        var points=samples.GroupBy(m=>Math.Floor(m.at/300)).Select(g=>g.MaxBy(m=>m.at)).OrderBy(m=>m.at).ToList();
         Label(p,a.name,points.Last().at);
         var plot=new Canvas{Height=63,ClipToBounds=true};
         plot.SizeChanged+=(s,e)=>{
@@ -247,7 +250,7 @@ partial class PanelWindow {
         };
         p.Children.Add(plot);
         var axis=new DockPanel();Right(axis,Text("Now",11,Muted,false));LeftOf(axis,Text("24h ago",11,Muted,false));
-        var caption=Text(points[0].Label+"   ·   peak "+Math.Round(points.Max(x=>x.percent))+"%",11,Muted,true);caption.HorizontalAlignment=HorizontalAlignment.Center;
+        var caption=Text(points[0].Label+"   ·   peak "+Math.Round(samples.Max(x=>x.percent))+"%",11,Muted,true);caption.HorizontalAlignment=HorizontalAlignment.Center;
         axis.Children.Add(caption);p.Children.Add(axis);p.Children.Add(Space(7));
     }
     void Tokens(StackPanel p,Account a){

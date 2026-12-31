@@ -26,7 +26,9 @@ internal partial class MonitorData {
         for(int pos=0;pos<count;){
             int next=Array.IndexOf(data,(byte)'\n',pos,count-pos);
             int size=(next<0?count:next)-pos;
-            var e=cut||size<20||size>180000?null:CodexRecord(data.AsSpan(pos,size));
+            var e=cut||size<20||size>180000||
+                (run.background && data.AsSpan(pos,size).IndexOf("\"token_count\""u8)<0)
+                ?null:CodexRecord(data.AsSpan(pos,size));
             if(next<0&&e==null)break;
             cut=false;
             pos=next<0?count:next+1;

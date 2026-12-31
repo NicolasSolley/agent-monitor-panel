@@ -67,7 +67,7 @@ A Done card has no extra dismissal timer. It remains while its session is availa
 | ![Claude and Codex in separate columns](docs/columns.png) | ![Codex rings with reset times](docs/rings.png) |
 
 - **Claude Code** — Open the usage circle in Claude Desktop’s sidebar for a few seconds. The panel reads the five-hour and all-models weekly meters through Windows accessibility when exposed. You can minimize Claude afterward. Reopen the circle to refresh both meters or after switching accounts.
-- **Codex** — The panel reads reported rate-limit events from local sessions. A provider with only a weekly limit gets one gauge.
+- **Codex** — Each gauge uses the latest valid reading for that window from local chats and their background workers. Workers share the plan and do not add session cards. If Codex reports only a weekly limit, you see one gauge. The percentage can lag the account page until Codex writes another usage event.
 - **Token counts** — These are separate from plan limits. The panel never estimates a plan percentage from token totals.
 
 Claude Desktop readings depend on English accessibility labels and can be disabled under **Settings → Agents**. Cached readings are scoped to the current Claude Desktop process. The panel can also read a local Agent Monitor snapshot. Expired limits disappear.

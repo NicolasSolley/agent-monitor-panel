@@ -187,7 +187,7 @@ internal class Account {
     public List<Meter> limits=new List<Meter>();
     public Dictionary<int,List<Meter>> series=new Dictionary<int,List<Meter>>();
     public void Add(double pct,double mins,double reset,double at,bool historical=false) {
-        if(at<=0||pct<0||pct>100||mins<=0||mins>530000||reset<=at||at>MonitorData.Now+90)return;
+        if(at<=0||!double.IsFinite(pct)||pct<0||pct>100||mins<=0||mins>530000||reset<=at||at>MonitorData.Now+90)return;
         Meter m=new Meter{percent=pct,minutes=mins,reset=reset,at=at};
         var prior=limits.FirstOrDefault(x=>x.minutes==mins);
         if(!historical && reset>MonitorData.Now && (prior==null||prior.at<at)){if(prior!=null)limits.Remove(prior);limits.Add(m);}
@@ -236,6 +236,34 @@ internal partial class MonitorData {
         public List<Meter> meters=new List<Meter>();
     }
     Dictionary<string,Run> runs=new Dictionary<string,Run>();
+    // File modification times can stay frozen for the lifetime of an open rollout.
+    // Cache a small header/tail probe so a restart can also find a long-running chat.
+    sealed record Rollout(long length,long write,bool background,double activity);
+    readonly Dictionary<string,Rollout> rollouts=new();
+    Rollout InspectRollout(string path,double now){
+        var fi=new FileInfo(path);
+        long length=fi.Length,write=fi.LastWriteTimeUtc.Ticks;
+        if(rollouts.TryGetValue(path,out var old)&&old.length==length&&old.write==write)return old;
+        using var stream=Open(path);
+        byte[] bytes=new byte[8192];
+        bool background;
+        if(old!=null&&old.length>=4096&&length>old.length)background=old.background;
+        else {
+            int n=stream.ReadAtLeast(bytes.AsSpan(0,4096),4096,false);
+            string first=Encoding.UTF8.GetString(bytes,0,n).Split('\n')[0];
+            background=first.Contains("\"session_meta\"") && Regex.IsMatch(first,"\"source\"\\s*:\\s*\\{\\s*\"subagent\"");
+        }
+        stream.Position=Math.Max(0,length-bytes.Length);
+        int size=stream.ReadAtLeast(bytes,bytes.Length,false);
+        double activity=(fi.LastWriteTimeUtc-epoch).TotalSeconds;
+        // Only trust timestamps on complete top-level records, never a string in tool output.
+        foreach(string line in Encoding.UTF8.GetString(bytes,0,size).Split('\n').Skip(length>bytes.Length?1:0).Reverse()){
+            if(line.Length<20)continue;
+            double at=Seconds(Text(PanelJson.Decode(line),"timestamp"));
+            if(at>0&&at<=now+90){activity=at;break;}
+        }
+        return rollouts[path]=new Rollout(length,write,background,activity);
+    }
     string[] recentFiles=new string[0];
     Dictionary<string,string> titles=new Dictionary<string,string>();
     double scanned;
@@ -249,9 +277,14 @@ internal partial class MonitorData {
             days.Add(DateTime.UtcNow.AddDays(-i).ToString("yyyy/MM/dd",CultureInfo.InvariantCulture));
         }
         foreach(var d in days)paths.AddRange(Files(Path.Combine(codex,"sessions",d),"rollout-*.jsonl"));
-        // Windows can keep the last-write time unchanged while Codex holds the file open.
-        recentFiles=paths.OrderByDescending(File.GetLastWriteTimeUtc).Take(32)
-            .Concat(runs.Where(x=>!x.Value.background && x.Value.current is Row r && now-r.at<(r.blocked?86400:21600)).Select(x=>x.Key))
+        foreach(var path in rollouts.Keys.Except(paths).ToArray())rollouts.Remove(path);
+        foreach(var path in paths){
+            try { InspectRollout(path,now); }catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        // Workers report the same plan limits, but must not crowd out visible sessions.
+        recentFiles=rollouts.GroupBy(x=>x.Value.background)
+            .SelectMany(group=>group.OrderByDescending(x=>x.Value.activity).Take(32).Select(x=>x.Key))
+            .Concat(runs.Where(x=>rollouts.ContainsKey(x.Key) && x.Value.current is Row r && now-r.at<(r.blocked?86400:21600)).Select(x=>x.Key))
             .Distinct().ToArray();
         foreach(var path in runs.Keys.Except(recentFiles).ToArray())runs.Remove(path);
         titles.Clear();
@@ -263,33 +296,28 @@ internal partial class MonitorData {
     Run LoadRun(string path,string id) {
         var fi=new FileInfo(path);Run old;
         runs.TryGetValue(path,out old);
-        if(old!=null&&(old.background||old.write==fi.LastWriteTimeUtc.Ticks&&old.length==fi.Length))return old;
-        var run=old!=null && fi.Length>old.length?old:new Run();
-        if(run.length<4096){
-            using(var stream=Open(path)){
-                var bytes=new byte[4096];
-                string first=Encoding.UTF8.GetString(bytes,0,stream.Read(bytes,0,bytes.Length)).Split('\n')[0];
-                if(first.Contains("\"session_meta\"") && Regex.IsMatch(first,"\"source\"\\s*:\\s*\\{\\s*\"subagent\"")){
-                    run.background=true;runs[path]=run;return run;
-                }
-            }
-        }
+        if(old!=null&&old.write==fi.LastWriteTimeUtc.Ticks&&old.length==fi.Length)return old;
+        // A newly created file can still be empty on the first scan.
+        bool background=rollouts[path].length<4096?InspectRollout(path,Now).background:rollouts[path].background;
+        var run=old!=null && fi.Length>old.length && old.background==background?old:new Run{background=background};
         foreach(var e in CodexEvents(path,run,fi.Length)) {
             double at=Seconds(Text(e,"timestamp"));if(at<1)continue;
             var p=Child(e,"payload");string kind=Text(p,"type");
+            if(run.background && (Text(e,"type")!="event_msg" || kind!="token_count"))continue;
             if(Text(e,"type")=="response_item"){
                 CodexResponse(run,id,p,kind,at);
                 continue;
             }
             if(kind=="token_count"){
                 var counts=Child(Child(p,"info"),"last_token_usage");
-                if(counts!=null&&Num(counts,"output_tokens")>0)
+                if(!run.background&&counts!=null&&Num(counts,"output_tokens")>0)
                     run.tokens=new Sample{at=at,input=Num(counts,"input_tokens"),output=Num(counts,"output_tokens")};
                 var rates=Child(p,"rate_limits");
                 if(rates==null || (Text(rates,"limit_id")!="" && Text(rates,"limit_id")!="codex"))continue;
                 foreach(string key in new[]{"primary","secondary"}) {
                     var w=Child(rates,key);
-                    if(w!=null&&Text(w,"used_percent")!="")run.meters.Add(new Meter{at=at,percent=Num(w,"used_percent"),minutes=Num(w,"window_minutes"),reset=Num(w,"resets_at")});
+                    if(w!=null && double.TryParse(Text(w,"used_percent"),NumberStyles.Float,CultureInfo.InvariantCulture,out double percent))
+                        run.meters.Add(new Meter{at=at,percent=percent,minutes=Num(w,"window_minutes"),reset=Num(w,"resets_at")});
                 }
                 if(run.meters.Count>1024)run.meters.RemoveRange(0,128);
             }else CodexEvent(run,id,p,kind,at);
@@ -308,8 +336,8 @@ internal partial class MonitorData {
             Run r;
             try {r=LoadRun(path,id);}catch(IOException){continue;}catch(UnauthorizedAccessException){continue;}
             foreach(var m in r.meters)account.Add(m.percent,m.minutes,m.reset,m.at);
-            if(r.tokens!=null && (account.tokens==null || r.tokens.at>account.tokens.at))account.tokens=r.tokens;
             if(r.background)continue;
+            if(r.tokens!=null && (account.tokens==null || r.tokens.at>account.tokens.at))account.tokens=r.tokens;
             r.prompts.RemoveAll(x=>now-x.row.at>=86400);
             if(r.current!=null && now-r.current.at<(r.current.blocked?86400:r.current.state=="working"?14400:21600)){
                 var row=r.current;row.title=titles.ContainsKey(id)?titles[id]:"Codex session";

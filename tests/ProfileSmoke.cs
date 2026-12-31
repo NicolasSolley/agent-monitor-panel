@@ -677,6 +677,7 @@ internal static class ProfileSmoke {
         CheckRequestRouting(Path.Combine(root,"Input routing"));
         CheckConcurrentPrompts(Path.Combine(root,"Concurrent prompts"));
         CodexPromptsSmoke.Check(Path.Combine(root,"Codex prompts"));
+        CodexUsageSmoke.Check(Path.Combine(root,"Codex usage"));
         CheckWaitingFolds(Path.Combine(root, "Widget preferences"));
         CheckWidgetContent(Path.Combine(root, "Legacy widget folds"));
         CheckDesktopUsage();
