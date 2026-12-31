@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Shape=System.Windows.Shapes.Path;
@@ -9,16 +10,24 @@ using Shape=System.Windows.Shapes.Path;
 partial class PanelWindow {
     readonly PanelFold panelFold=new();
     Grid fullPanel;
-    Border expandButton,collapseButton;
+    DockPanel head;
+    Border expandButton,collapseButton,headerRule;
     Shape tabArrow;
     TabStatus? paintedStatus;
     bool isMini,swappingBar,movingPanel;
-    Point? tabOrigin,fullOrigin;
+    SettingsPlacement.FoldAnchor anchor;
+    Point? tabOrigin;
     Size expandedSize;
     double savedOffset;
 
     Grid PanelBody(){
         fullPanel=ResizeFrame();
+        // The whole visible tab remains clickable, including the portions
+        // that would otherwise overlap resize grips at the screen edges.
+        collapseButton=PanelButton(Symbol("M0,6 L6,0 12,6",Muted,2.1),"Collapse panel",()=>ToggleBar(true));
+        collapseButton.Width=SettingsPlacement.TabWidth-2;
+        collapseButton.Height=SettingsPlacement.TabHeight-2;
+        fullPanel.Children.Add(collapseButton);
         tabArrow=Symbol("M0,0 L6,6 12,0",Muted,2.1);
         tabArrow.IsVisibleChanged+=(s,e)=>UpdateTabPulse();
         expandButton=PanelButton(tabArrow,"Expand panel",()=>ToggleBar(false));
@@ -49,7 +58,39 @@ partial class PanelWindow {
         };
         fullPanel.Visibility=isMini?Visibility.Collapsed:Visibility.Visible;
         expandButton.Visibility=isMini?Visibility.Visible:Visibility.Collapsed;
+        if(tabOrigin==null)ResetAnchor();
+        else AlignArrow();
         return new Grid{Children={fullPanel,expandButton}};
+    }
+    Rect PanelBounds(Rect area){
+        if(isMini || movingPanel || resizeDrag!=null || tabOrigin is not Point p)return area;
+        var bounds=anchor.Available(p,area);
+        // The monitor or taskbar may have moved while the panel was open.
+        return bounds.Width<SettingsPlacement.PanelMinWidth || bounds.Height<SettingsPlacement.PanelMinHeight
+            ?area:bounds;
+    }
+    void ResetAnchor(){
+        tabOrigin=null;
+        var area=PanelWorkArea();
+        var box=new Rect(Left,Top,Width,isMini?Height:ActualHeight);
+        anchor=isMini?SettingsPlacement.FoldAnchor.ForTab(box,area):SettingsPlacement.FoldAnchor.ForPanel(box,area);
+        AlignArrow();
+    }
+    void AlignArrow(){
+        var dock=anchor.Bottom?Dock.Bottom:Dock.Top;
+        DockPanel.SetDock(head,dock);
+        DockPanel.SetDock(headerRule,dock);
+        // Move the row within its existing height when the tab is flush
+        // with the taskbar. Changing that height would resize the panel.
+        double outer=anchor.Inset+2,inner=18-outer;
+        head.Margin=new Thickness(anchor.Right?15:SettingsPlacement.TabWidth,
+            anchor.Bottom?inner:outer,anchor.Right?SettingsPlacement.TabWidth:9,anchor.Bottom?outer:inner);
+        collapseButton.HorizontalAlignment=anchor.Right?HorizontalAlignment.Right:HorizontalAlignment.Left;
+        collapseButton.VerticalAlignment=anchor.Bottom?VerticalAlignment.Bottom:VerticalAlignment.Top;
+        collapseButton.Margin=new Thickness(1,anchor.Inset+1,1,anchor.Inset+1);
+        // Flip both chevrons when a dragged tab opens upwards.
+        tabArrow.RenderTransformOrigin=collapseButton.RenderTransformOrigin=new Point(.5,.5);
+        tabArrow.RenderTransform=collapseButton.RenderTransform=anchor.Bottom?new ScaleTransform(1,-1):Transform.Identity;
     }
     void UpdateTabArrow(){
         if(paintedStatus==panelFold.Status)return;
@@ -85,18 +126,11 @@ partial class PanelWindow {
         movingPanel=true;
         try{
             DragMove();
+            ResetAnchor();
             KeepPanelOnScreen();
-            tabOrigin=fullOrigin=null;
             Save();
         }catch(InvalidOperationException){}
         finally{movingPanel=false;}
-    }
-    Point ExpandedPosition(Rect area){
-        if(fullOrigin.HasValue)return fullOrigin.Value;
-        // Use the tab's Y, not the height of the previous alert. The new
-        // content can be a completely different size when layout finishes.
-        var origin=SettingsPlacement.ResizeOrigin(new Rect(Left,Top,Width,Height),expandedSize,area);
-        return new Point(origin.X,Top);
     }
     void ToggleBar(bool collapse){
         if(settingsWindow!=null)CloseSettings();
@@ -123,13 +157,12 @@ partial class PanelWindow {
         if(collapse==isMini || swappingBar)return;
         var area=PanelWorkArea();
         var before=new Rect(Left,Top,ActualWidth,ActualHeight);
-        var target=collapse?tabOrigin??SettingsPlacement.ResizeOrigin(before,
-            new Size(SettingsPlacement.TabWidth,SettingsPlacement.TabHeight),area):ExpandedPosition(area);
+        var target=collapse?anchor.Tab(before):anchor.Panel(before.TopLeft,expandedSize,area);
         swappingBar=true;
         try{
             if(collapse){
                 expandedSize=before.Size;
-                if(!tabOrigin.HasValue)fullOrigin=before.TopLeft;
+                tabOrigin=null;
                 savedOffset=scroll.VerticalOffset;
                 list.Children.Clear();times.Clear();last=null;
             }else tabOrigin=before.TopLeft;
@@ -147,8 +180,6 @@ partial class PanelWindow {
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
             if(!IsLoaded || isMini!=collapse)return;
             FitPanelContent(PanelWorkArea());
-            if(!isMini && !movingPanel && resizeDrag==null && tabOrigin.HasValue)
-                Top=Math.Min(target.Y,PanelWorkArea().Bottom-ActualHeight);
             KeepPanelOnScreen();
         }));
     }

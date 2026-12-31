@@ -34,20 +34,29 @@ public static class PlacementSmoke {
         var secondary = new Rect(-1600, -900, 1600, 852);
         var tab=new Size(SettingsPlacement.TabWidth,SettingsPlacement.TabHeight);
         foreach (var area in new[]{screen,work,secondary}) {
-            var size=new Size(326,257);
-            foreach (double x in new[]{area.Left,area.Right-size.Width}) {
-                var normal=new Rect(new Point(x,area.Top+50),size);
-                var mini=new Rect(SettingsPlacement.ResizeOrigin(normal,tab,area),tab);
-                if (SettingsPlacement.ResizeOrigin(mini,size,area)!=normal.TopLeft ||
-                    !area.Contains(mini) || normal.Top!=mini.Top)
-                    throw new InvalidOperationException("A tab round trip should preserve the panel position");
+            foreach(var size in new[]{new Size(326,257),new Size(451,413),area.Size})
+            foreach(double x in new[]{area.Left,area.Right-size.Width})
+            foreach(double y in new[]{area.Top,area.Bottom-size.Height}){
+                var normal=new Rect(new Point(x,y),size);
+                var anchor=SettingsPlacement.FoldAnchor.ForPanel(normal,area);
+                var mini=new Rect(anchor.Tab(normal),tab);
+                if(anchor.Panel(mini.TopLeft,size,area)!=normal.TopLeft || !normal.Contains(mini))
+                    throw new InvalidOperationException("A tab round trip moved the full panel");
             }
-            var bottomRight=new Rect(area.Right-tab.Width,area.Bottom-tab.Height,tab.Width,tab.Height);
-            var full=new Rect(SettingsPlacement.ResizeOrigin(bottomRight,size,area),size);
-            if (full.BottomRight!=area.BottomRight)
-                throw new InvalidOperationException("Expanding at the taskbar must keep the whole panel visible");
+            foreach(double x in new[]{area.Left,area.Left+63,area.Left+area.Width/2,area.Right-tab.Width})
+            foreach(double y in new[]{area.Top,area.Top+5,area.Top+area.Height/2,area.Bottom-tab.Height-2,area.Bottom-tab.Height}){
+                var mini=new Rect(new Point(x,y),tab);
+                var anchor=SettingsPlacement.FoldAnchor.ForTab(mini,area);
+                var space=anchor.Available(mini.TopLeft,area);
+                foreach(var desired in new[]{new Size(326,257),new Size(428,516),area.Size}){
+                    var size=new Size(Math.Min(space.Width,desired.Width),Math.Min(space.Height,desired.Height));
+                    var full=new Rect(anchor.Panel(mini.TopLeft,size,area),size);
+                    if(!area.Contains(full) || !full.Contains(mini) || anchor.Tab(full)!=mini.TopLeft)
+                        throw new InvalidOperationException("The collapse arrow must stay under the cursor as content grows");
+                }
+            }
         }
-        Console.WriteLine("PASS  The tab anchors to the closer edge and expands inside each work area");
+        Console.WriteLine("PASS  Both arrows share the same target at screen edges and as content grows");
         if (SettingsPlacement.Within(start, secondary) != new Rect(-326, -348, 326, 300) ||
             SettingsPlacement.Within(new Rect(-1500, -820, 326, 300), work) != new Rect(48, 30, 326, 300) ||
             SettingsPlacement.Within(new Rect(400, 500, 1920, 1080), secondary) != secondary)

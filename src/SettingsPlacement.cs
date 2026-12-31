@@ -18,10 +18,35 @@ internal static class SettingsPlacement {
                         Clamp(panel.Top, area.Top, area.Bottom - height), width, height);
     }
 
-    // Keep the nearer horizontal edge fixed when switching to or from the tab.
-    public static Point ResizeOrigin(Rect from,Size size,Rect area){
-        double left=from.Left+from.Width/2>area.Left+area.Width/2?from.Right-size.Width:from.Left;
-        return Within(new Rect(new Point(left,from.Top),size),area).TopLeft;
+    // The tab and the full header share one screen-space target. Normally
+    // the header has 8 DIPs of breathing room above the button. A tab dragged
+    // flush against the work area can use that space too.
+    public readonly record struct FoldAnchor(bool Right,bool Bottom,double Inset) {
+        public static FoldAnchor ForPanel(Rect panel,Rect area) =>
+            new(panel.Left+panel.Width/2>area.Left+area.Width/2,false,8);
+
+        public static FoldAnchor ForTab(Rect tab,Rect area){
+            bool bottom=tab.Top+tab.Height/2>area.Top+area.Height/2;
+            double space=bottom?area.Bottom-tab.Bottom:tab.Top-area.Top;
+            return new(tab.Left+tab.Width/2>area.Left+area.Width/2,bottom,Clamp(space,0,8));
+        }
+        public Point Tab(Rect panel) => new(Right?panel.Right-TabWidth:panel.Left,
+            Bottom?panel.Bottom-Inset-TabHeight:panel.Top+Inset);
+
+        // Keep the control fixed as new rows arrive. The existing scroll
+        // viewer handles content taller than the space on this side.
+        public Rect Available(Point tab,Rect area){
+            double top=Bottom?area.Top:Clamp(tab.Y-Inset,area.Top,area.Bottom);
+            double bottom=Bottom?Clamp(tab.Y+TabHeight+Inset,area.Top,area.Bottom):area.Bottom;
+            double left=Right?area.Left:Clamp(tab.X,area.Left,area.Right);
+            double right=Right?Clamp(tab.X+TabWidth,area.Left,area.Right):area.Right;
+            return new Rect(left,top,right-left,bottom-top);
+        }
+        public Point Panel(Point tab,Size size,Rect area){
+            double left=Right?tab.X+TabWidth-size.Width:tab.X;
+            double top=Bottom?tab.Y+TabHeight+Inset-size.Height:tab.Y-Inset;
+            return Within(new Rect(new Point(left,top),size),area).TopLeft;
+        }
     }
 
     // A negative direction pulls the near edge. The opposite edge stays anchored.
