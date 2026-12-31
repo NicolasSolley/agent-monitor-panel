@@ -14,8 +14,16 @@ internal class PanelOptions {
     public int Agent=0, Theme=0, Width=1, Style=0, Rows=1, Limits=1;
     public bool DesktopMeters=true;
     public bool FrostedGlass=false,SquareCorners=false,HideWindowBorders=false;
+    public bool HideWidgetTitles=false;
     // Zero keeps the original width or lets the panel follow its content height.
-    public int CustomWidth, CustomHeight;
+    public int CustomWidth, CustomHeight, HiddenTitlesHeight;
+    // Hiding the title rows should not leave space for them. Fit content until
+    // the user explicitly resizes this layout, keeping the other height intact.
+    public int PreferredHeight => HideWidgetTitles ? HiddenTitlesHeight : CustomHeight;
+    public void RememberHeight(int height) {
+        if(HideWidgetTitles)HiddenTitlesHeight=height;
+        else CustomHeight=height;
+    }
     public bool HideEmptyWaiting=false;
     public string AccentColor="";
     public bool CustomAccent=false;
@@ -83,6 +91,7 @@ internal class PanelOptions {
         Width=Width==2?2:1;
         if(CustomWidth<0)CustomWidth=0;
         if(CustomHeight<0)CustomHeight=0;
+        if(HiddenTitlesHeight<0)HiddenTitlesHeight=0;
         Rows=Range(Rows,3);Style=Range(Style,2);
         Dismissed=(Dismissed??new Dictionary<string,double>()).Where(p=>ValidKey(p.Key)&&ValidTime(p.Value))
             .OrderByDescending(p=>p.Value).Take(MaxDismissals).ToDictionary(p=>p.Key,p=>p.Value);
@@ -115,6 +124,7 @@ internal class PanelOptions {
         } catch {return false;}
     }
 }
+internal enum WidgetView { Hidden, Collapsed, Expanded, ContentOnly }
 internal sealed class WidgetFolds {
     // Header clicks on automatic widgets last only until their content changes.
     readonly Dictionary<int,bool> temporary=new Dictionary<int,bool>();
@@ -122,6 +132,20 @@ internal sealed class WidgetFolds {
     public void Reset(){
         temporary.Clear();
         requests.Clear();
+    }
+    public WidgetView View(int n,PanelOptions options,SessionLists lists){
+        if(options.HideWidgetTitles){
+            // There is no expand button in this layout. Keep the saved folds for
+            // when titles return and omit empty automatic sections entirely.
+            if(options.Automatic(n) && (n==0?lists.Sessions:lists.Waiting).Count==0)return WidgetView.Hidden;
+            return WidgetView.ContentOnly;
+        }
+        bool folded=IsFolded(n,options,lists);
+        if(n==1 && options.HideEmptyWaiting && lists.Waiting.Count==0)return WidgetView.Hidden;
+        if(folded)return WidgetView.Collapsed;
+        if(n==0 && options.Order.Count==1 && lists.Waiting.Count==0 && !options.Automatic(n))
+            return WidgetView.ContentOnly;
+        return WidgetView.Expanded;
     }
     public bool IsFolded(int n,PanelOptions options,SessionLists lists){
         // A saved manual fold should never conceal a new request. Keep a click

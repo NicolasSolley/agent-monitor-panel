@@ -216,6 +216,20 @@ internal static class ProfileSmoke {
         Check(preserved(legacy), "A legacy Simple profile keeps its agent, appearance, widget order and folds");
         Check(legacy.Save(root) && preserved(PanelOptions.Load(root)),
               "Migrated preferences survive saving and reopening");
+        Check(!legacy.HideWidgetTitles,"Existing profiles keep widget headings");
+        legacy.HideWidgetTitles=true;
+        Check(legacy.Save(root) && PanelOptions.Load(root).HideWidgetTitles && preserved(PanelOptions.Load(root)),
+              "Widget titles can be hidden independently of session titles and saved folds");
+        var folds=new WidgetFolds();
+        var empty=new SessionLists(legacy,Array.Empty<Row>());
+        Check(folds.View(0,legacy,empty)==WidgetView.Hidden && folds.View(1,legacy,empty)==WidgetView.Hidden,
+              "Empty automatic widgets leave no heading or divider when titles are hidden");
+        var active=new SessionLists(legacy,new[]{new Row{state="question"},new Row{state="working"}});
+        Check(Enumerable.Range(0,7).All(n=>folds.View(n,legacy,active)==WidgetView.ContentOnly),
+              "All seven widget bodies including new requests remain accessible without headings");
+        legacy.HideWidgetTitles=false;
+        Check(folds.View(3,legacy,active)==WidgetView.Collapsed && folds.View(1,legacy,active)==WidgetView.Expanded,
+              "Restoring titles brings back saved folds and leaves a new question open");
     }
 
     static void CheckWidgetOrder(string root) {
@@ -631,6 +645,14 @@ internal static class ProfileSmoke {
         var sizeOptions=new PanelOptions{CustomWidth=389,CustomHeight=218};
         Check(sizeOptions.Save(sizeRoot) && PanelOptions.Load(sizeRoot).Pixels==389 &&
               PanelOptions.Load(sizeRoot).CustomHeight==218, "Custom dimensions survive a restart");
+        sizeOptions.HideWidgetTitles=true;
+        Check(sizeOptions.PreferredHeight==0 && sizeOptions.Pixels==389,
+            "Hidden titles use automatic height without changing a custom width");
+        sizeOptions.RememberHeight(171);
+        Check(sizeOptions.Save(sizeRoot) && PanelOptions.Load(sizeRoot).PreferredHeight==171,
+            "Resizing the view without titles saves an independent height");
+        sizeOptions.HideWidgetTitles=false;
+        Check(sizeOptions.PreferredHeight==218,"Revealing headings restores the original preferred height");
         sizeOptions.CustomWidth=0;sizeOptions.CustomHeight=0;
         Check(sizeOptions.Save(sizeRoot) && PanelOptions.Load(sizeRoot).Pixels==326 &&
               PanelOptions.Load(sizeRoot).CustomHeight==0,"Reset restores regular width and automatic height");

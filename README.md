@@ -80,7 +80,13 @@ Claude Desktop readings depend on English accessibility labels and can be disabl
 
 ## Customize the panel
 
-Click the gear to open Settings beside the panel. Hover over a setting or widget name for a short explanation. Drag the heading to move the panel. It stays inside the available work area and can sit flush against a corner. Move your pointer to another monitor to take the panel there. Click the pin to keep both windows on top and drag an edge or corner to resize. The panel grows vertically to fit new content and scrolls if it reaches the available screen height. Double-click an edge or corner to restore the starting size.
+Click the gear to open Settings beside the panel. Hover over a setting or widget name for a short explanation.
+
+![Two working sessions and detailed plan limits separated by a line with widget headings turned off](docs/hidden-titles.png)
+
+**Display → Hide widget titles** removes the heading, count and fold arrow above each widget. Divider lines, agent labels and session names stay visible. The panel fits its contents automatically and remembers any height you choose for this view separately. Empty widgets set to collapse disappear until activity returns. Turn the switch off to restore your saved folds and height.
+
+Drag the panel by its top bar. It stays inside the available work area and can sit flush against a corner. Move your pointer to another monitor to take the panel there. Click the pin to keep both windows on top and drag an edge or corner to resize. The panel grows vertically to fit new content and scrolls if it reaches the available screen height. Double-click an edge or corner to restore the starting size.
 
 ![Widgets settings beside a borderless glass panel with a question, an approval, active and finished sessions and plan limits](docs/preview.png)
 

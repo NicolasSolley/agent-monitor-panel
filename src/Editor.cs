@@ -310,6 +310,7 @@ partial class PanelWindow {
             if(opt.FrostedGlass && !panelGlass.Available)
                 p.Children.Add(Para("Using a solid background. Glass needs Windows 11 with transparency effects enabled and high contrast off.",12,Muted));
             DisplayRow(p,"Accent color",AccentPicker());
+            Switch(p,"Hide widget titles",opt.HideWidgetTitles,b=>opt.HideWidgetTitles=b);
             Choose(p,"Session layout",new[]{"List","Compact","Cards"},opt.Style,i=>opt.Style=i);
             Choose(p,"Sessions to show",new[]{"3","6","12","All"},opt.Rows,i=>{opt.Rows=i;expanded=false;});
             Choose(p,"Limit gauges",new[]{"Detailed","Rings"},opt.Limits-1,i=>opt.Limits=i+1);

@@ -226,7 +226,7 @@ partial class PanelWindow : Window {
         if(MinHeight==minimum && !screenChanged)return;
         MinHeight=minimum;
         var d=resizeDrag;
-        double preferred=d!=null && d.PreferredHeight>0?d.PreferredHeight:opt.CustomHeight;
+        double preferred=d!=null && d.PreferredHeight>0?d.PreferredHeight:opt.PreferredHeight;
         if(preferred>0){
             Height=Math.Min(area.Height,Math.Max(preferred,minimum));
             if(d!=null && d.Y<0)Top=Math.Max(area.Top,d.Start.Bottom-Height);
@@ -236,9 +236,9 @@ partial class PanelWindow : Window {
     void ApplyPanelSize(Rect area){
         FitPanelContent(area);
         Width=Math.Min(Math.Max(MinWidth,opt.Pixels),area.Width);
-        bool manual=opt.CustomHeight>0;
+        bool manual=opt.PreferredHeight>0;
         SizeToContent=manual?SizeToContent.Manual:SizeToContent.Height;
-        Height=manual?Math.Min(Math.Max(MinHeight,opt.CustomHeight),area.Height):double.NaN;
+        Height=manual?Math.Min(Math.Max(MinHeight,opt.PreferredHeight),area.Height):double.NaN;
     }
     void ResizeTo(Point pointer){
         var d=resizeDrag;
@@ -267,7 +267,7 @@ partial class PanelWindow : Window {
             ApplyPanelSize(d.Area);
         }else{
             if(d.X!=0 && Width!=d.Start.Width)opt.CustomWidth=(int)Math.Round(Width);
-            if(d.PreferredHeight>0)opt.CustomHeight=(int)Math.Round(d.PreferredHeight);
+            if(d.PreferredHeight>0)opt.RememberHeight((int)Math.Round(d.PreferredHeight));
             SavePreferences();Save();
         }
         PositionSettings();
@@ -285,7 +285,7 @@ partial class PanelWindow : Window {
         grip.MouseLeftButtonDown+=(s,e)=>{
             e.Handled=true;
             if(e.ClickCount==2){
-                opt.Width=1;opt.CustomWidth=opt.CustomHeight=0;
+                opt.Width=1;opt.CustomWidth=opt.CustomHeight=opt.HiddenTitlesHeight=0;
                 Change();Save();return;
             }
             if(grip.CaptureMouse())resizeDrag=new ResizeDrag{Grip=grip,X=x,Y=y,Pointer=PointerPosition(),

@@ -284,12 +284,12 @@ partial class PanelWindow {
             var sessions=new SessionLists(opt,rows);
             var activity=recent.Where(r=>opt.ShowRow(r) && !r.blocked).ToList();
             foreach(int n in sessions.DisplayOrder(opt)){
-                // Observe the empty state to clear temporary folds before the next request.
-                bool folded=widgetFolds.IsFolded(n,opt,sessions);
-                if(n==1 && opt.HideEmptyWaiting && sessions.Waiting.Count==0)continue;
+                var view=widgetFolds.View(n,opt,sessions);
+                if(view==WidgetView.Hidden)continue;
                 if(list.Children.Count>0)list.Children.Add(Divider());
                 var items=n==0?sessions.Sessions:n==1?sessions.Waiting:null;
-                if(n!=0||opt.Order.Count>1||sessions.Waiting.Count>0||folded||opt.Automatic(n)){
+                if(view!=WidgetView.ContentOnly){
+                    bool folded=view==WidgetView.Collapsed;
                     var head=new DockPanel{Margin=new Thickness(3,0,5,0)};
                     var arrow=Symbol(folded?"M0,0 L4,4 0,8":"M0,0 L4,4 8,0",Muted,1.4);arrow.Margin=new Thickness(6,0,0,0);Right(head,arrow);
                     if(items!=null){
@@ -304,8 +304,8 @@ partial class PanelWindow {
                         last=null;Render();
                     },false);
                     h.Margin=new Thickness(7,0,7,1);list.Children.Add(h);
+                    if(folded)continue;
                 }
-                if(folded)continue;
                 if(items!=null)SessionList(list,items,n==1,sessions.Waiting.Count);
                 else if(n==2)Totals(list,rows,sessions.Waiting.Count);
                 else if(n==6){

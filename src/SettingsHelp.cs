@@ -21,6 +21,7 @@ partial class PanelWindow {
         "Hide window borders"=>"Remove the outline around both windows. You can still resize the panel from its edges and corners.",
         "Frosted glass"=>"Blur what’s behind both windows. This needs Windows 11 with transparency effects enabled.",
         "Accent color"=>"Choose a color for selected controls and the pin. Status and usage colors stay the same.",
+        "Hide widget titles"=>"Hide widget headings, counts and fold arrows. Divider lines stay visible. Turn this off to restore your folds.",
         "Session layout"=>"List shows titles, Compact fits more sessions on screen, and Cards gives each session a background.",
         "Sessions to show"=>"Limit how many sessions appear before Show all. Requests that need you stay visible.",
         "Limit gauges"=>"Detailed shows bars and reset times. Rings puts the percentage inside a circle.",
@@ -59,8 +60,9 @@ partial class PanelWindow {
         ToolTipService.SetBetweenShowDelay(target,100);
         AutomationProperties.SetHelpText(target,description);
     }
-    static string EmptyDescription(string label)=>label switch {
+    string EmptyDescription(string label)=>label switch {
         "Hide"=>"Remove the heading and its contents until something needs your attention.",
+        "Collapse" when opt.HideWidgetTitles=>"With widget titles hidden, this section disappears until new activity arrives.",
         "Collapse"=>"Keep just the heading when empty. New activity opens the section automatically.",
         _=>"Leave the section visible with a short message when it’s empty."
     };
