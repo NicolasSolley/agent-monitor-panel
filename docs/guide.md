@@ -124,6 +124,8 @@ To recreate the examples, select **Both** in **Agents**. Arrange **Waiting on yo
 
 **Display → Collapse between updates** shrinks the panel to a draggable arrow. New sessions and status changes appear for 10 seconds. Questions, approvals and errors stay visible until resolved or manually collapsed. Timer and usage refreshes leave the panel tucked away.
 
+The arrow summarizes all sessions you’re following. **Yellow** means at least one needs you, even if another is working. Otherwise, **blue** means work is still running, **green** means all visible sessions are done, and **gray** means idle, paused or empty.
+
 Click the arrow to keep the panel open. Click the up arrow beside the gear to tuck it away until the next update. Both buttons work with Enter or Space.
 
 **Display** also controls the theme, accent color, sounds, borders and corner shape. **Frosted glass** needs Windows 11 with transparency effects enabled. High contrast keeps the background solid.

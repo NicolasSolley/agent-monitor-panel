@@ -10,6 +10,7 @@ partial class PanelWindow {
     Grid fullPanel;
     Border expandButton,collapseButton;
     Shape tabArrow;
+    TabStatus? paintedStatus;
     bool isMini,swappingBar,movingPanel;
     Point? tabOrigin,fullOrigin;
     Size expandedSize;
@@ -17,8 +18,10 @@ partial class PanelWindow {
 
     Grid PanelBody(){
         fullPanel=ResizeFrame();
-        tabArrow=Symbol("M0,0 L6,6 12,0",Accent,1.9);
+        tabArrow=Symbol("M0,0 L6,6 12,0",Muted,2.1);
         expandButton=PanelButton(tabArrow,"Expand panel",()=>ToggleBar(false));
+        paintedStatus=null;
+        UpdateTabArrow();
         expandButton.Width=expandButton.Height=double.NaN;
         expandButton.CornerRadius=new CornerRadius(16);
         Explain(expandButton,"Open the panel or drag this button to move it.");
@@ -45,6 +48,18 @@ partial class PanelWindow {
         fullPanel.Visibility=isMini?Visibility.Collapsed:Visibility.Visible;
         expandButton.Visibility=isMini?Visibility.Visible:Visibility.Collapsed;
         return new Grid{Children={fullPanel,expandButton}};
+    }
+    void UpdateTabArrow(){
+        if(paintedStatus==panelFold.Status)return;
+        var (label,color)=panelFold.Status switch {
+            TabStatus.NeedsYou=>("Needs you",Light?"#846000":"#FFDA52"),
+            TabStatus.Working=>("Working",Light?"#155DB4":"#69B4FF"),
+            TabStatus.Done=>("Done",Light?"#116A40":"#61DDA0"),
+            _=>("Idle",Muted)
+        };
+        tabArrow.Stroke=Paint(color);
+        System.Windows.Automation.AutomationProperties.SetItemStatus(expandButton,label);
+        paintedStatus=panelFold.Status;
     }
     void MovePanel(){
         movingPanel=true;
@@ -79,6 +94,9 @@ partial class PanelWindow {
         ShowTab(collapse);
     }
     void ShowTab(bool collapse){
+        // A session can disappear without opening the panel. Keep the arrow
+        // current even when there is no window transition.
+        if(collapse)UpdateTabArrow();
         if(collapse==isMini || swappingBar)return;
         var area=PanelWorkArea();
         var before=new Rect(Left,Top,ActualWidth,ActualHeight);
@@ -91,8 +109,6 @@ partial class PanelWindow {
                 if(!tabOrigin.HasValue)fullOrigin=before.TopLeft;
                 savedOffset=scroll.VerticalOffset;
                 list.Children.Clear();times.Clear();last=null;
-                var pending=current.rows.Find(r=>r.blocked || r.state=="unavailable");
-                tabArrow.Stroke=Paint(pending==null?Accent:Ink(pending));
             }else tabOrigin=before.TopLeft;
             isMini=collapse;
             fullPanel.Visibility=collapse?Visibility.Collapsed:Visibility.Visible;

@@ -126,6 +126,7 @@ internal class PanelOptions {
         } catch {return false;}
     }
 }
+internal enum TabStatus { Idle, Working, Done, NeedsYou }
 // This is independent of the fold state of individual widgets. Only status
 // transitions matter here, never the redraws for timers, tool logs or meters.
 internal sealed class PanelFold {
@@ -134,7 +135,8 @@ internal sealed class PanelFold {
     int agent=-1;
     bool automatic,manualOpen,manualClosed;
     long showUntil;
-    public bool NeedsAttention {get;private set;}
+    public TabStatus Status {get;private set;}
+    public bool NeedsAttention=>Status==TabStatus.NeedsYou;
 
     public void SetManual(bool collapse){
         manualOpen=!collapse;
@@ -148,19 +150,24 @@ internal sealed class PanelFold {
             manualOpen=manualClosed=false;
             showUntil=0;
         }
-        bool changed=false;
-        NeedsAttention=false;
+        bool changed=false,attention=false,working=false,allDone=true;
         next.Clear();
         foreach(var row in rows){
             if(!options.ShowRow(row))continue;
             bool pending=row.blocked || row.state=="unavailable";
-            NeedsAttention|=pending;
+            attention|=pending;
+            working|=row.state=="working";
+            allDone&=row.state=="yourTurn";
             var key=(row.agent,row.id);
             // Consecutive questions and short turns can share a state across polls.
             var status=(row.state,pending || row.state=="yourTurn"?row.at:0);
             if(!baseline && (!previous.TryGetValue(key,out var old) || old!=status))changed=true;
             next[key]=status;
         }
+        // A request takes priority even when another agent is working. Never
+        // report completion for an empty list or a paused session.
+        Status=attention?TabStatus.NeedsYou:working?TabStatus.Working:
+            next.Count>0 && allDone?TabStatus.Done:TabStatus.Idle;
         (previous,next)=(next,previous);
         if(changed){
             manualClosed=false;

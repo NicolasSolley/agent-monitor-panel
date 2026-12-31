@@ -142,6 +142,44 @@ internal static class ProfileSmoke {
         Check(!Mini(), "Turning off automatic collapse restores the full panel");
     }
 
+    static void CheckTabStatus() {
+        var options=new PanelOptions{Agent=2,CollapseBetweenUpdates=true};
+        var fold=new PanelFold();
+        var claude=new Row{agent="claude",id="same",state="working",at=1};
+        var codex=new Row{agent="codex",id="same",state="working",at=2};
+        TabStatus Status(params Row[] rows){
+            fold.ShouldCollapse(options,rows,100);
+            return fold.Status;
+        }
+        Check(Status()==TabStatus.Idle && Status(claude,codex)==TabStatus.Working,
+            "An empty tab is idle and two working agents show work in progress");
+        foreach(string state in new[]{"question","approval","input","plan","error","unavailable"}){
+            codex.state=state;
+            Check(Status(claude,codex)==TabStatus.NeedsYou && Status(codex,claude)==TabStatus.NeedsYou,
+                "The tab prioritizes "+state+" over work in either order");
+        }
+        fold.SetManual(true);
+        Check(fold.ShouldCollapse(options,new[]{claude},101) && fold.Status==TabStatus.Working,
+            "A vanished request restores the working color without reopening");
+        codex.state="yourTurn";
+        Check(Status(codex,claude)==TabStatus.Working && Status(claude,codex)==TabStatus.Working,
+            "One completion never hides the other active session");
+        claude.state="yourTurn";
+        Check(Status(claude,codex)==TabStatus.Done, "All visible sessions finished");
+        claude.state="interrupted";
+        Check(Status(claude,codex)==TabStatus.Idle, "A paused session prevents an all-done signal");
+        claude.state="idle";
+        Check(Status(claude,codex)==TabStatus.Idle, "A standing-by session prevents an all-done signal");
+        options.Finished=false;
+        Check(Status(codex)==TabStatus.Idle, "A hidden completion does not turn the tab green");
+        options.Finished=true;
+        Check(options.DismissDone(codex) && Status(codex)==TabStatus.Idle,
+            "Dismissed completions do not turn the tab green");
+        var extra=new Row{agent="claude",id="other",state="approval"};
+        Check(Status(claude,codex,extra)==TabStatus.NeedsYou,
+            "Another conversation from the same agent can still need attention");
+    }
+
     static void CheckLists() {
         var left=new Row{agent="claude",id="a",state="working",at=Epoch};
         var middle=new Row{agent="claude",id="b",state="working",at=Epoch+2};
@@ -798,6 +836,7 @@ internal static class ProfileSmoke {
         CheckJson(Path.Combine(root, "JSON compatibility"));
         CheckLists();
         CheckPanelFold(Path.Combine(root,"Collapse between updates"));
+        CheckTabStatus();
         CheckFinishedTurns(Path.Combine(root, "Finished turns"));
         foreach(int percent in new[]{0,49,50,89,90,100}){
             var gauge=new Meter{percent=percent};

@@ -17,7 +17,7 @@ partial class PanelWindow {
         "Token usage"=>"See the latest reported input and output token counts. Cached input is included.",
         "Recent activity"=>"Review the last five status changes since opening the panel. A session may appear more than once.",
         "Appearance"=>"Choose a light or dark background for both the panel and Settings.",
-        "Collapse between updates"=>"Shrink to a small arrow. Status changes show for 10 seconds. Requests stay open until answered. Click the arrow to keep the panel open.",
+        "Collapse between updates"=>"Show updates for 10 seconds and keep requests open. The arrow is yellow if you’re needed, blue while working, green when all sessions finish and gray when idle.",
         "Corners"=>"Choose rounded or square outer corners for both windows. The cards inside stay the same.",
         "Hide window borders"=>"Remove the outline around both windows. You can still resize the panel from its edges and corners.",
         "Frosted glass"=>"Blur what’s behind both windows. This needs Windows 11 with transparency effects enabled.",
