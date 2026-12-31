@@ -8,7 +8,7 @@
 
 ## Install
 
-[**Download for Windows x64**](https://github.com/NicolasSolley/agent-monitor-panel/releases/latest/download/AgentMonitorSetup.exe) · Windows 10 (2004+) or 11 · Unsigned
+[**Download for Windows x64**](https://github.com/NicolasSolley/agent-monitor-panel/releases/latest/download/AgentMonitorSetup.exe) · Windows 10 or 11 · Unsigned
 
 Open **AgentMonitorSetup.exe** and click **Install & open**. Your local Claude Code and Codex sessions appear automatically.
 
