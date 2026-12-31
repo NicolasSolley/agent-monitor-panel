@@ -1,0 +1,236 @@
+// Agent Monitor Panel — native pinned view. See the repository license.
+using System;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using System.Windows.Shapes;
+using System.Windows.Media.Imaging;
+using P = System.IO.Path;
+using Shape = System.Windows.Shapes.Path;
+using Brush = System.Windows.Media.Brush;
+
+partial class PanelWindow : Window {
+    readonly string data=P.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AgentMonitor");
+    readonly MonitorData reader;
+    StackPanel list=new StackPanel();
+    TextBlock title;
+    Border pin;
+    Shape pinIcon;
+    ScrollViewer scroll;
+    Dictionary<TextBlock,double> times=new Dictionary<TextBlock,double>();
+    string last=null;
+    PanelOptions opt;
+    bool editing,expanded;
+    int tab;
+    StackPanel container;
+    Board current=new Board();
+    readonly List<Row> recent=new List<Row>();
+    readonly Dictionary<string,string> prior=new Dictionary<string,string>();
+    bool primed;
+    string Fg {get{return Light?"#23232A":"#F1F1F3";}}
+    string Muted {get{return Light?"#656572":"#A9A9B3";}}
+    string Accent {get{return Light?"#AF4529":"#EFA383";}}
+    string Surface {get{return Light?"#FFFFFF":"#303035";}}
+    string Rule {get{return Light?"#DCDCE3":"#404045";}}
+    string Hover {get{return Light?"#DFDFE8":"#3F3F46";}}
+    bool Light {get{return opt.Theme==1;}}
+    string Ink(Row r){return !Light?r.color:r.state=="error"?"#B12024":r.blocked?"#944000":r.state=="working"?"#1B61A3":r.state=="yourTurn"?"#137553":"#646474";}
+    string AgentColor(string a){return a=="Codex"?(Light?"#3173CD":"#68ACFF"):Accent;}
+    static Border Space(double h){return new Border{Height=h};}
+    Border Divider(){return new Border{Height=1,Background=Paint(Rule),Margin=new Thickness(15,1,15,4)};}
+    static void LeftOf(DockPanel panel,UIElement child){DockPanel.SetDock(child,Dock.Left);panel.Children.Add(child);}
+    static TextBlock Para(string t,double size,string c){var b=Text(t,size,c,false);b.TextWrapping=TextWrapping.Wrap;return b;}
+    bool reading;
+    static readonly FontFamily Ui = new FontFamily("Segoe UI");
+    static Brush Paint(string color){var b=(SolidColorBrush)new BrushConverter().ConvertFromString(color);b.Freeze();return b;}
+    static TextBlock Text(string s,double size,string c,bool strong) {
+        return new TextBlock{Text=s,FontSize=size,FontFamily=Ui,Foreground=Paint(c),FontWeight=strong?FontWeights.SemiBold:FontWeights.Normal,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
+    }
+    static Shape Symbol(string path,string c,double thickness) {
+        return new Shape {Data=Geometry.Parse(path),Stroke=Paint(c),StrokeThickness=thickness,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center};
+    }
+    Border Btn(UIElement icon,string tip,Action fn) {
+        var b=new Border {Child=icon,ToolTip=tip,Width=27,Height=26,CornerRadius=new CornerRadius(6),Background=Brushes.Transparent,Cursor=Cursors.Hand,Focusable=true};
+        b.MouseEnter+=(s,e)=>b.Background=Paint(Hover);
+        b.MouseLeave+=(s,e)=>b.Background=Brushes.Transparent;
+        b.MouseLeftButtonDown+=(s,e)=>{e.Handled=true;};
+        b.MouseLeftButtonUp+=(s,e)=>{e.Handled=true;fn();};
+        b.KeyDown+=(s,e)=>{if(e.Key==Key.Space||e.Key==Key.Enter){e.Handled=true;fn();}};
+        System.Windows.Automation.AutomationProperties.SetName(b,tip);
+        return b;
+    }
+    static void Right(DockPanel d,UIElement child){DockPanel.SetDock(child,Dock.Right);d.Children.Add(child);}
+    static string Age(double at) {
+        if(at<=1)return "";
+        double s=Math.Max(0,MonitorData.Now-at);
+        if(s<5)return "now";
+        if(s<60)return (int)s+"s ago";
+        if(s<3600)return (int)(s/60)+"m ago";
+        if(s<86400)return (int)(s/3600)+"h ago";
+        return (int)(s/86400)+"d ago";
+    }
+    FrameworkElement StatusMark(Row r) {
+        Grid g=new Grid {Width=20,Height=20,Margin=new Thickness(0,0,9,0)};
+        var halo=new Ellipse{Fill=Paint(Ink(r)),Opacity=0.12};
+        g.Children.Add(halo);
+        if(r.state=="working"){
+           g.Children.Add(new Ellipse {Width=8,Height=8,Fill=Paint(Ink(r))});
+           if(SystemParameters.ClientAreaAnimation)halo.BeginAnimation(OpacityProperty,new DoubleAnimation(.08,.32,TimeSpan.FromSeconds(1)){AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever});
+        } else if(r.state=="yourTurn"){
+           g.Children.Add(Symbol("M0,4 L3,7 10,0",r.color,1.9));
+        } else if(r.blocked){
+           var t=Text(r.state=="question"?"?":"!",13,Ink(r),true); t.HorizontalAlignment=HorizontalAlignment.Center;t.Margin=new Thickness(0,-1,0,0);g.Children.Add(t);
+        } else {
+           g.Children.Add(new Ellipse{Width=7,Height=7,StrokeThickness=1.4,Stroke=Paint(Ink(r))});
+        }
+        return g;
+    }
+    void Open(Row row) {
+        try {
+            if(row.agent=="codex") {
+                string target=MonitorData.IsThread(row.id)?"codex://threads/"+row.id:"codex://";
+                Process.Start(new ProcessStartInfo(target){UseShellExecute=true});return;
+            }
+            if(MonitorData.IsLocalId(row.host)) {
+                Process.Start(new ProcessStartInfo("claude://code/continue?session="+row.host){UseShellExecute=true});return;
+            }
+            Process.Start(new ProcessStartInfo("claude://"){UseShellExecute=true});
+        } catch {MessageBox.Show(this,"Open "+row.source+" to return to this session.","Agent Monitor",MessageBoxButton.OK,MessageBoxImage.Information);}
+    }
+    async void Tick() {
+        if(reading)return;
+        reading=true;
+        int selected=opt.Agent;
+        try {
+            var next=await System.Threading.Tasks.Task.Run(()=>reader.Fetch(selected));
+            if(selected!=opt.Agent || !IsLoaded)return;
+            bool alert=false;
+            foreach(var row in next.rows.OrderBy(r=>r.at)) {
+                string k=row.agent+row.id;
+                string old;bool known=prior.TryGetValue(k,out old);
+                if(!known || old!=row.state) {
+                    if(primed && (row.blocked || row.state=="yourTurn") && (known||MonitorData.Now-row.at<5))alert=true;
+                    prior[k]=row.state;
+                    recent.Insert(0,row);
+                }
+            }
+            if(recent.Count>5)recent.RemoveRange(5,recent.Count-5);
+            primed=true;
+            if(alert&&opt.Sounds)System.Media.SystemSounds.Asterisk.Play();
+            current=next;Render();
+        }catch(Exception){
+            current=new Board();current.rows.Add(new Row{state="unavailable",title="Retrying the local connection"});Render();
+        }finally{reading=false;}
+    }
+    void Save(){
+        try {Directory.CreateDirectory(data);File.WriteAllLines(P.Combine(data,"panel-position.txt"),new[]{((int)Left).ToString(),((int)Top).ToString()});}catch{}
+    }
+    void Place() {
+        var area=SystemParameters.WorkArea;Left=area.Right-Width-20;Top=area.Top+76;
+        try{
+            string[] pos=File.ReadAllLines(P.Combine(data,"panel-position.txt"));
+            int x=int.Parse(pos[0]),y=int.Parse(pos[1]);
+            if(x>=SystemParameters.VirtualScreenLeft && x+Width<=SystemParameters.VirtualScreenLeft+SystemParameters.VirtualScreenWidth &&
+              y>=SystemParameters.VirtualScreenTop && y+110<=SystemParameters.VirtualScreenTop+SystemParameters.VirtualScreenHeight){
+                Left=x; Top=y;
+            }
+        }catch{}
+    }
+    void UpdatePin(){
+        pin.ToolTip=Topmost?"Unpin window":"Keep on top";
+        pinIcon.Stroke=Paint(Topmost?Accent:Muted);
+        pinIcon.Fill=Topmost?Paint(Light?"#F7CDBB":"#633F33"):Brushes.Transparent;
+        System.Windows.Automation.AutomationProperties.SetName(pin,(string)pin.ToolTip);
+    }
+    public PanelWindow() {
+        reader=new MonitorData(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),false);
+        opt=PanelOptions.Load(data,reader.DetectAgent());
+        Title="Agent Monitor — "+opt.Heading; Width=opt.Pixels;
+        ResizeMode=ResizeMode.NoResize;WindowStyle=WindowStyle.None;SizeToContent=SizeToContent.Height;
+        AllowsTransparency=true; Background=Brushes.Transparent;Topmost=opt.OnTop;ShowActivated=false;
+        WindowStartupLocation=WindowStartupLocation.Manual;UseLayoutRounding=true;
+        TextOptions.SetTextFormattingMode(this,TextFormattingMode.Display);
+        Place();
+        try{
+           using(var ico=System.Drawing.Icon.ExtractAssociatedIcon(P.Combine(data,"bin","agent-monitor.exe"))){
+               Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(ico.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
+           }
+        }catch{}
+        BuildView();
+        SizeChanged+=(s,e)=>{
+            var a=SystemParameters.WorkArea;
+            if(Left>=a.Left && Left<a.Right && Top>=a.Top && Top<a.Bottom && Top+ActualHeight>a.Bottom-8)
+                Top=Math.Max(a.Top,a.Bottom-ActualHeight-8);
+        };
+        var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(1000)};
+        timer.Tick+=(s,e)=>Tick();
+        Loaded+=(s,e)=>{Tick();timer.Start();};
+        PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape&&editing){editing=false;BuildView();e.Handled=true;}};
+        Closed+=(s,e)=>{timer.Stop();Save();};
+    }
+    void Change(){
+        if(!opt.Save(data))MessageBox.Show(this,"Couldn't save the panel preferences. They will apply until you close the panel.","Agent Monitor");
+        BuildView();
+    }
+    void BuildView(){
+        var a=SystemParameters.WorkArea;
+        double before=Width;
+        Width=editing?Math.Max(348,opt.Pixels):opt.Pixels;
+        if(Left+before/2>a.Left+a.Width/2)Left+=before-Width;
+        if(Left>=a.Left && Left<a.Right)Left=Math.Min(Left,a.Right-Width-4);
+        Topmost=opt.OnTop;
+        container=new StackPanel();
+        Title="Agent Monitor — "+(opt.Agent==2?"Both":opt.Agent==1?"Codex":"Claude");
+        list=new StackPanel();last=null;
+        var head=new DockPanel{LastChildFill=true,Background=Brushes.Transparent,Margin=new Thickness(14,9,9,7)};
+        head.MouseLeftButtonDown+=(s,e)=>{if(e.LeftButton==MouseButtonState.Pressed){try{DragMove();Save();}catch(InvalidOperationException){}}};
+        var close=Btn(Symbol("M0,0 L10,10 M0,10 L10,0",Muted,1.45),"Close panel",()=>Close());
+        Right(head,close);
+        pinIcon=Symbol("M4,0 L13,0 13,2 11.5,2 11.5,7 14,9.5 14,10 3,10 3,9.5 5.5,7 5.5,2 4,2 Z M8.5,10 L8.5,15","#EDA181",1.28);
+        pinIcon.RenderTransformOrigin=new Point(.5,.5);pinIcon.RenderTransform=new RotateTransform(30);pinIcon.Margin=new Thickness(-2,0,0,0);
+        pin=Btn(pinIcon,"Unpin window",()=>{opt.OnTop=!opt.OnTop;Change();});UpdatePin();Right(head,pin);
+        var gear=Text("\uE713",15,editing?Accent:Muted,false);
+        gear.FontFamily=new FontFamily("Segoe MDL2 Assets");gear.HorizontalAlignment=HorizontalAlignment.Center;
+        var settings=Btn(gear,editing?"Close settings":"Settings",()=>{editing=!editing;BuildView();});
+        if(editing)settings.Background=Paint(Surface);
+        Right(head,settings);
+        var mark=new Grid{Width=21,Height=21,Margin=new Thickness(0,0,9,0)};
+        for(int i=0;i<6;i++){
+            var ray=new Border{Background=Paint(opt.Agent==1?AgentColor("Codex"):"#E69270"),Width=2.2,Height=19-(i%2),CornerRadius=new CornerRadius(1.1),RenderTransformOrigin=new Point(.5,.5),RenderTransform=new RotateTransform(8+i*30)};
+            mark.Children.Add(ray);
+        }
+        head.Children.Add(mark);
+        title=Text(opt.Heading,14,Fg,true); title.ToolTip="Agent Monitor  •  Drag here to move";
+        head.Children.Add(title);container.Children.Add(head);
+        container.Children.Add(Divider());
+        double cap=Math.Max(200,a.Height-78);
+        if(editing){
+            var page=Editor();
+            page.Measure(new Size(Width-28,Double.PositiveInfinity));
+            double available=Math.Min(page.DesiredSize.Height+5,cap*.70);
+            container.Children.Add(new ScrollViewer{Content=page,MaxHeight=available,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
+            container.Children.Add(Divider());cap-=available+6;
+        }
+        scroll=new ScrollViewer{Content=list,MaxHeight=Math.Min(opt.Order.Count>1?860:448,cap),HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new Thickness(0,0,0,5)};
+        container.Children.Add(scroll);
+        Content=new Border{CornerRadius=new CornerRadius(16),BorderBrush=Paint(Light?"#C7C8D0":"#505057"),BorderThickness=new Thickness(1),Background=Paint(Light?"#F5F5F8":"#232326"),Child=container};
+        Render();
+    }
+    [STAThread] public static void Main(){
+        bool fresh;
+        using(var mutex=new Mutex(true,"Local\\AgentMonitor_Claude_Panel_v1",out fresh)){
+            if(!fresh)return;
+            new Application().Run(new PanelWindow());
+        }
+    }
+}

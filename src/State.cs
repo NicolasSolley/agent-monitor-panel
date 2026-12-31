@@ -1,0 +1,380 @@
+// Local panel for Agent Monitor, win-v0.1.0.
+// Session model, priority rules, timeouts, and links adapted from paveler/agent-monitor (MIT).
+using System;
+using System.IO;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using Obj = System.Collections.Generic.Dictionary<string,object>;
+
+internal sealed class Row {
+    public string id="",host="",title="",state="idle",detail="",agent="claude",preview="";
+    public string source { get { return agent=="codex"?"Codex":"Claude"; } }
+    public double at;
+    public bool stopSummary;
+    public int pid;
+    public bool blocked { get { return state=="approval" || state=="question" || state=="plan" || state=="input" || state=="error"; } }
+    public int rank { get { return blocked?0:state=="working"?1:state=="yourTurn"?2:3; } }
+    public string label { get {
+        switch(state) {
+            case "approval":return "Needs approval";
+            case "question":return "Question for you";
+            case "plan":return "Review plan";
+            case "input":return "Needs your input";
+            case "working":return "Working";
+            case "yourTurn":return "Done";
+            case "error":return "Stopped with an error";
+            case "interrupted":return "Paused";
+            case "unavailable":return "Status unavailable";
+            default:return "Standing by";
+        }
+    } }
+    public string color {get{return state=="error"?"#FF918A":blocked?"#FFBE72":state=="working"?"#89C4FF":state=="yourTurn"?"#7EDBB5":"#A7ABB6";}}
+    public string key {get{return String.Join("\n",agent,id,host,title,state,detail,preview,at.ToString(CultureInfo.InvariantCulture));}}
+}
+
+internal partial class MonitorData {
+    static readonly JavaScriptSerializer json = new JavaScriptSerializer{MaxJsonLength=1100000,RecursionLimit=55};
+    static readonly DateTime epoch = new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
+    public static double Now {get{return (DateTime.UtcNow-epoch).TotalSeconds;}}
+    readonly string claude, local;
+    internal string CodexHooksFile { get { return codex==null?null:Path.Combine(codex,"hooks.json"); } }
+    internal bool DefaultCodexHome { get; private set; }
+    internal bool DefaultClaudeHome { get; private set; }
+    internal bool InvalidClaudePath { get { return claude==null; } }
+    internal bool InvalidCodexPath { get { return codex==null; } }
+    readonly string[] dirs;
+    readonly bool fixture;
+    readonly Dictionary<string, Tail> cache = new Dictionary<string, Tail>();
+    class Tail {
+        public string path;
+        public long len,stamp,jobOffset;
+        public Row data;
+        public double searched,lastJobNotice;
+        public readonly Dictionary<string,double> jobs=new Dictionary<string,double>();
+    }
+    // Resolve each provider in the caller's Windows profile. An unsupported
+    // override must never turn into a lookup relative to the checkout.
+    static string ConfigDirectory(string home,string standardName,string custom) {
+        if(String.IsNullOrWhiteSpace(custom))return Path.Combine(home,standardName);
+        try{
+            var path=custom.Trim().Replace('/','\\');
+            if(path.StartsWith(@"~\"))path=Path.Combine(home,path.Substring(2));
+            if(path.StartsWith(@"%USERPROFILE%\",StringComparison.OrdinalIgnoreCase))
+                path=Path.Combine(home,path.Substring(@"%USERPROFILE%\".Length));
+            if(!Regex.IsMatch(path,@"^[A-Za-z]:\\"))return null;
+            string full=Path.GetFullPath(path);
+            return full.Length>3?full.TrimEnd('\\'):full;
+        }catch(ArgumentException){}catch(NotSupportedException){}catch(IOException){}
+        return null;
+    }
+    public MonitorData(string home,string localDir,bool testing)
+        :this(home,localDir,testing,
+              testing?null:Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"),
+              testing?null:Environment.GetEnvironmentVariable("CODEX_HOME")) {}
+    public MonitorData(string home,string localDir,bool testing,string claudeConfigDirectory,string codexHome) {
+        local=localDir; fixture=testing;
+        codex=ConfigDirectory(home,".codex",codexHome);
+        claude=ConfigDirectory(home,".claude",claudeConfigDirectory);
+        DefaultCodexHome=String.Equals(codex,Path.Combine(home,".codex"),StringComparison.OrdinalIgnoreCase);
+        DefaultClaudeHome=String.Equals(claude,Path.Combine(home,".claude"),StringComparison.OrdinalIgnoreCase);
+        var list = new List<string>{Path.Combine(local,"AgentMonitor","sessions")};
+        if(!testing) {
+            try{foreach(var p in Directory.GetDirectories(Path.Combine(local,"Packages"),"Claude_*"))
+               list.Add(Path.Combine(p,"LocalCache","Local","AgentMonitor","sessions"));}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        dirs=list.ToArray();
+    }
+    public int DetectAgent() {
+        bool hasClaude=Directory.Exists(claude)||DefaultClaudeHome&&dirs.Any(d=>Files(d,"claude-*.json").Length>0);
+        bool hasCodex=Directory.Exists(codex)||DefaultCodexHome&&Files(dirs[0],"codex-*.json").Length>0;
+        // Both also lets a new user start either provider after opening the panel.
+        return hasClaude==hasCodex?2:hasClaude?0:1;
+    }
+    static string Text(Obj o,string field) {
+        object x;
+        return o!=null && o.TryGetValue(field,out x) && x!=null ? Convert.ToString(x,CultureInfo.InvariantCulture) : "";
+    }
+    static double Num(Obj o,string k) {
+        double n;
+        return Double.TryParse(Text(o,k),NumberStyles.Float,CultureInfo.InvariantCulture,out n)&&!Double.IsInfinity(n)&&!Double.IsNaN(n)?n:0;
+    }
+    static string Clean(string s) {
+        s=Regex.Replace(s??"", @"[\p{Cc}\p{Cf}\s]+"," ").Trim();
+        return s.Length>90?s.Substring(0,88)+"…":s;
+    }
+    static bool Valid(string s){return Regex.IsMatch(s??"", @"\A[a-zA-Z0-9_-]{1,128}\z");}
+    public static bool IsLocalId(string s) {return Regex.IsMatch(s??"", @"\Alocal_[a-zA-Z0-9-]{1,64}\z");}
+    static string[] Files(string folder,string pattern){
+        try{return Directory.GetFiles(folder,pattern);}catch(IOException){}catch(UnauthorizedAccessException){}return new string[0];
+    }
+    static FileStream Open(string path) {
+        return new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+    }
+    static Obj Read(string file) {
+        try {
+            using(var f=Open(file)){
+                if(f.Length>1048576) return null;
+                using(var s=new StreamReader(f,Encoding.UTF8))return json.DeserializeObject(s.ReadToEnd()) as Obj;
+            }
+        }catch(Exception){return null;}
+    }
+    static bool Alive(int pid) {
+        if(pid<1)return false;
+        try {using(var p=Process.GetProcessById(pid))return !p.HasExited;}
+        catch(ArgumentException){return false;}catch(Exception){return true;}
+    }
+    static string Project(Obj o) {
+        try{return Clean(Path.GetFileName(Text(o,"cwd").TrimEnd('\\','/')));}catch{return "";}
+    }
+    static string FallbackState(string s) {
+        switch(s.ToLowerInvariant().Replace("_","").Replace("-","")) {
+          case "working":case "busy":case "running": case "active":return "working";
+          case "waiting":case "waitingforinput":case "needsinput":case "waitingforuser":case "awaitinginput":case "blocked":case "requiresaction":return "input";
+          case "waitingforpermission":case "permission":case "permissionprompt":return "approval";
+          case "completed":case "done":case "finished":return "yourTurn";
+          case "error":case "failed":return "error";
+          case "interrupted":case "paused":return "interrupted";
+          default:return "idle";
+        }
+    }
+    static string Action(string tool) {
+        switch(tool) {
+           case "Bash": case "PowerShell":return "Running a command";
+           case "Read":return "Reading a file";
+           case "Glob":case "Grep":return "Searching files";
+           case "Edit":case "MultiEdit":case "NotebookEdit":return "Editing a file";
+           case "Write":return "Writing a file";
+           case "WebFetch":case "WebSearch":return "Checking the web";
+           case "Agent":case "Task":return "Running a subtask";
+           default:return tool.StartsWith("mcp__")?"Using a connected tool":"Using a tool";
+        }
+    }
+    // Task IDs are scoped to one session. Only structured launch records and
+    // queued completion notices change the set, never text in an assistant reply.
+    static bool JobNotice(Obj e,out string job) {
+        job="";
+        if(Text(e,"type")!="queue-operation" || Text(e,"operation")!="enqueue")return false;
+        string notice=Text(e,"content").TrimStart();
+        if(!notice.StartsWith("<task-notification>",StringComparison.Ordinal))return false;
+        var m=Regex.Match(notice,@"<task-id>([a-zA-Z0-9_-]{1,128})</task-id>");
+        if(!m.Success || !Regex.IsMatch(notice,@"<status>(completed|failed|killed|stopped|cancelled|canceled|terminated)</status>"))return false;
+        job=m.Groups[1].Value;
+        return true;
+    }
+    static void TrackJobs(FileStream f,string id,Tail t) {
+        long end=f.Length;
+        if(end<t.len) {
+            t.jobs.Clear();
+            t.jobOffset=0;
+            t.lastJobNotice=0;
+        }
+        // Recover recent launches on startup without loading a multi-GB project.
+        // Subsequent polls read just the append, even after launches leave the tail.
+        long start=Math.Max(t.jobOffset,end-16*1024*1024L);
+        if(end<=start)return;
+        f.Position=start;
+        byte[] data=new byte[(int)(end-start)];
+        int size=0,n;
+        while(size<data.Length && (n=f.Read(data,size,data.Length-size))>0)size+=n;
+        int lineStart=0;
+        bool cut=start!=t.jobOffset;
+        for(int i=0;i<size;i++) {
+            if(data[i]!=10)continue;
+            int length=i-lineStart;
+            int pos=lineStart;
+            lineStart=i+1;
+            if(cut){cut=false;continue;}
+            if(length<20 || length>1048576)continue;
+            string line=Encoding.UTF8.GetString(data,pos,length);
+            if(!line.Contains("\"backgroundTaskId\"") && !line.Contains("async_launched") &&
+               !line.Contains("\"queue-operation\""))continue;
+            var e=Decode(line);
+            if(Text(e,"sessionId")!=id || Text(e,"isSidechain")=="True")continue;
+            string job;
+            if(JobNotice(e,out job)){
+                t.jobs.Remove(job);
+                t.lastJobNotice=Math.Max(t.lastJobNotice,Seconds(Text(e,"timestamp")));
+                continue;
+            }
+            if(Text(e,"type")!="user")continue;
+            var result=Child(e,"toolUseResult");
+            job=Text(result,"backgroundTaskId");
+            if(job=="" && Text(result,"status")=="async_launched")job=Text(result,"agentId");
+            double at=Seconds(Text(e,"timestamp"));
+            if(Valid(job) && at>0)t.jobs[job]=at;
+        }
+        // JSONL writes may be split across polls. Retry the unfinished line.
+        t.jobOffset=start+lineStart;
+    }
+    // Read a bounded suffix only on change. No transcript text or commands are persisted.
+    Row LastEvent(FileStream f,string id,out Sample sample) {
+        sample=null;
+        int count=(int)Math.Min(768*1024L,f.Length);
+        if(count<1)return null;
+        f.Seek(-count,SeekOrigin.End);
+        bool cut=f.Position>0;
+        byte[] buf=new byte[count];
+        int size=0,n;
+        while(size<count && (n=f.Read(buf,size,count-size))>0)size+=n;
+        string[] lines=Encoding.UTF8.GetString(buf,0,size).Split('\n');
+        Row latest=null;
+        for(int i=lines.Length-1;i>=(cut?1:0);i--) {
+            string line=lines[i]; if(line.Length<10)continue;
+            if(latest!=null && !line.Contains("\"usage\"")) continue;
+            try {
+                var e=json.DeserializeObject(line) as Obj;
+                if(e==null || Text(e,"sessionId")!=id || Text(e,"isSidechain")=="True") continue;
+                DateTimeOffset dt;
+                if(!DateTimeOffset.TryParse(Text(e,"timestamp"),CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out dt))continue;
+                var r = new Row{id=id, at=(dt.UtcDateTime-epoch).TotalSeconds, state="working"};
+                string type=Text(e,"type"),sub=Text(e,"subtype");
+                object raw;
+                var msg=e.TryGetValue("message",out raw)?raw as Obj:null;
+                var usage=Child(msg,"usage");
+                if(type=="assistant" && sample==null && usage!=null && Num(usage,"output_tokens")>0) {
+                    sample=ClaudeTokens(usage,msg,r.at);
+                }
+                if(type=="assistant" && usage!=null && Num(usage,"output_tokens")>0){
+                    string key=id+"-"+(Text(msg,"id")!=""?Text(msg,"id"):Text(e,"timestamp"));
+                    Sample prev;
+                    if(!samples.TryGetValue(key,out prev)||prev.at<r.at)samples[key]=ClaudeTokens(usage,msg,r.at);
+                }
+                if(latest!=null)continue;
+                if(type=="system" && (sub=="stop_hook_summary"||sub=="turn_duration"||sub=="turn_completed")){
+                    r.stopSummary=sub=="stop_hook_summary";
+                    if(Text(e,"preventedContinuation")!="True")r.state="yourTurn";
+                    latest=r;continue;
+                }
+                if(type=="system" && sub=="api_error"){r.state="error";latest=r;continue;}
+                // A background notification is not a foreground answer.
+                if(type=="queue-operation")continue;
+                if(type=="user") {
+                    if(Text(msg,"content").StartsWith("[Request interrupted by user"))r.state="interrupted";
+                    latest=r;continue;
+                }
+                if(type=="call-started"||type=="api-request"){latest=r;continue;}
+                if(type!="assistant" || msg==null)continue;
+                if(Text(e,"isApiErrorMessage")=="True"){r.state="error";latest=r;continue;}
+                string stop=Text(msg,"stop_reason");
+                if(stop=="max_tokens"){r.state="interrupted";latest=r;continue;}
+                if(stop=="end_turn"||stop=="stop_sequence"){r.state="yourTurn";latest=r;continue;}
+                var content=msg.TryGetValue("content",out raw)?raw as object[]:null;
+                if(content!=null)foreach(var b in content.OfType<Obj>()){
+                    if(Text(b,"type")!="tool_use")continue;
+                    var name=Text(b,"name");
+                    if(name=="AskUserQuestion")r.state="question";
+                    else if(name=="ExitPlanMode")r.state="plan";
+                    else r.detail=Action(name);
+                    if(r.blocked)break;
+                }
+                latest=r;
+            }catch(Exception){continue;}
+        }
+        return latest;
+    }
+    Row Transcript(string id,double now) {
+        Tail t;
+        if(!cache.TryGetValue(id,out t))cache[id]=t=new Tail();
+        try {
+            if(t.path==null || !File.Exists(t.path)){
+                if(now-t.searched<8)return null;
+                t.searched=now;t.data=null;t.len=0;t.path=null;t.jobs.Clear();t.jobOffset=0;t.lastJobNotice=0;
+                string root=Path.Combine(claude,"projects");
+                foreach(var dir in Directory.GetDirectories(root)) {
+                    string path=Path.Combine(dir,id+".jsonl");
+                    if(File.Exists(path)){ t.path=path;break; }
+                }
+                if(t.path==null)return null;
+            }
+            var info=new FileInfo(t.path);
+            if(t.len!=info.Length || t.stamp!=info.LastWriteTimeUtc.Ticks) {
+                using(var file=Open(t.path)) {
+                    TrackJobs(file,id,t);
+                    Sample sample;
+                    var found=LastEvent(file,id,out sample);
+                    if(sample!=null && (claudeSample==null || sample.at>claudeSample.at))claudeSample=sample;
+                    if(found!=null || info.Length<t.len)t.data=found;
+                }
+                t.len=info.Length;t.stamp=info.LastWriteTimeUtc.Ticks;
+            }
+            return t.data;
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        return null;
+    }
+    public List<Row> Poll() {
+        var live=new Dictionary<string,Row>();
+        var hooks=new Dictionary<string,Row>();
+        double now=Now;
+        if(DefaultClaudeHome)foreach(string dir in dirs) foreach(string file in Files(dir,"claude-*.json")) {
+            var o=Read(file); string id=Text(o,"sessionId");
+            if(Text(o,"agent")!="claude"||!Valid(id))continue;
+            var state=Text(o,"state");
+            var r=new Row {id=id,state=state,host=Text(o,"hostSessionId"),title=Clean(Text(o,"title")),pid=(int)Num(o,"pid"),at=Num(o,"updated")};
+            if(state=="question" || state=="yourTurn")r.preview=Clean(Text(o,"detail"));
+            if(state=="yourTurn" && Text(o,"detail").StartsWith("Stopped with an error"))r.state="error";
+            if(r.title=="")r.title=Project(o);
+            if(!hooks.ContainsKey(id)||hooks[id].at<r.at)hooks[id]=r;
+        }
+        if(claude!=null)foreach(string file in Files(Path.Combine(claude,"sessions"),"*.json")) {
+            var o=Read(file); string id=Text(o,"sessionId");
+            if(!Valid(id)||Text(o,"entrypoint")!="claude-desktop" || Text(o,"kind")=="subagent")continue;
+            int pid=(int)Num(o,"pid");
+            if(!fixture && !Alive(pid))continue;
+            var name=Clean(Text(o,"name"));
+            double prompted=Num(o,"promptedAt")/1000;
+            var r=new Row {id=id,pid=pid,host=Text(o,"hostSessionId"),title=name!=""?name:Project(o),
+                at=Math.Max(Num(o,"statusUpdatedAt")/1000,prompted),state=FallbackState(Text(o,"status"))};
+            if(prompted>Num(o,"statusUpdatedAt")/1000 && !r.blocked)r.state="working";
+            Row h;
+            var last=Transcript(id,now);
+            if(last!=null && last.at>=prompted && (last.at>=r.at || r.state=="idle" && (last.state=="yourTurn" || last.at>=r.at-1) ||
+                    last.blocked && r.state=="working" && last.at>=r.at-1)) {
+                r.at=last.at;r.state=last.state;r.detail=last.detail;
+            }
+            if(hooks.TryGetValue(id,out h)) {
+                if(r.host=="")r.host=h.host;
+                if(r.title=="")r.title=h.title;
+                // Claude writes stop_hook_summary just AFTER the Stop hook. The
+                // hook knows whether background work remains. The summary does not.
+                bool sameStop=last!=null && last.stopSummary && last.state=="yourTurn" &&
+                    r.state=="yourTurn" && h.at>=last.at-1.5 && h.at<=last.at;
+                if(h.at>=r.at || (sameStop && (h.state=="working" || h.state=="yourTurn" || h.state=="error")) ||
+                   (h.blocked && h.at>=prompted && (last==null||last.at<=h.at) && h.at>=r.at-1.5 && r.state!="yourTurn") ||
+                   (h.state=="yourTurn" && r.state=="idle" && h.at>=prompted)) {
+                    r.state=h.state;r.at=Math.Max(r.at,h.at);r.preview=h.preview;
+                    if(h.state!="working")r.detail="";
+                }
+            }
+            var tail=cache[id];
+            int active=tail.jobs.Values.Count(at=>now-at<86400);
+            if(tail.lastJobNotice>r.at && !r.blocked && r.state!="interrupted") {
+                r.state="working";r.at=tail.lastJobNotice;r.preview="";r.detail="";
+            }
+            if(active>0 && !r.blocked && r.state!="interrupted") {
+                r.state="working";r.preview="";
+                r.detail=active+(active==1?" background task running":" background tasks running");
+            }
+            // Don't fire a completion sound between an end_turn and the Stop
+            // hook or metadata for the continuation of the same job.
+            if(r.state=="yourTurn" && now-r.at<1.5) {
+                r.state="working";r.preview="";r.detail="";
+            }
+            live[id]=r;
+        }
+        foreach(var h in hooks.Values) {
+            if(live.ContainsKey(h.id))continue;
+            if(now-h.at>(h.blocked?86400:21600))continue;
+            if(!fixture && h.pid>0 && !Alive(h.pid) && h.state!="yourTurn" && h.state!="error")continue;
+            if(!IsLocalId(h.host) && !fixture && h.pid<=0)continue;
+            live[h.id]=h;
+        }
+        foreach(var id in cache.Keys.ToArray())if(!live.ContainsKey(id))cache.Remove(id);
+        return live.Values.OrderBy(r=>r.rank).ThenByDescending(r=>r.at).ToList();
+    }
+}
