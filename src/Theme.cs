@@ -11,6 +11,7 @@ using Forms=System.Windows.Forms;
 // Control colors belong to the user's theme. Status, provider and usage colors
 // remain independent so a change to the accent never changes their meaning.
 internal sealed class AccentPalette {
+    public const string LightBackground="#E5E9EF";
     public readonly string Ink,Soft,OnSoft,Edge,Fill,OnFill,Hover;
     public readonly bool Outline;
     static string Hex(Color c){return String.Format("#{0:X2}{1:X2}{2:X2}",c.R,c.G,c.B);}
@@ -36,7 +37,7 @@ internal sealed class AccentPalette {
     public static string Neutral(bool light){return light?"#383841":"#586070";}
     public AccentPalette(string choice,bool light){
         var ink=light?Colors.Black:Colors.White;
-        var surface=light?Colors.White:Color.FromRgb(48,48,53);
+        var surface=light?(Color)ColorConverter.ConvertFromString(LightBackground):Color.FromRgb(48,48,53);
         bool neutral=String.IsNullOrEmpty(choice);
         var raw=(Color)ColorConverter.ConvertFromString(neutral?Neutral(light):choice);
         // Use the selected color for solid controls. Adjust only the tints and

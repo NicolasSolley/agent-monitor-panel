@@ -1,24 +1,19 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 pushd "%~dp0" || exit /b 1
-set "FX=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319"
-if not exist "%FX%\csc.exe" (
-    echo Agent Monitor Panel needs 64-bit Windows with .NET Framework 4.8.
+where dotnet >nul 2>&1
+if errorlevel 1 (
+    echo Building from source needs the .NET 10 SDK for Windows x64.
+    echo With a prebuilt download, run PanelSetup.exe instead.
     goto failed
 )
-if not exist "build\" mkdir "build"
-if not exist "build\" goto failed
-echo Building Agent Monitor Panel...
-"%FX%\csc.exe" /nologo /codepage:65001 /optimize+ /platform:x64 /target:winexe /out:"build\ClaudePanel.exe" ^
-    /r:System.Web.Extensions.dll /r:System.Drawing.dll /r:System.Xaml.dll ^
-    "/r:%FX%\WPF\PresentationCore.dll" "/r:%FX%\WPF\PresentationFramework.dll" "/r:%FX%\WPF\WindowsBase.dll" ^
-    "/r:%FX%\WPF\UIAutomationClient.dll" "/r:%FX%\WPF\UIAutomationTypes.dll" ^
-    /win32icon:"assets\Panel.ico" "src\DesktopUsage.cs" "src\State.cs" "src\Panel.cs" "src\Widgets.cs" "src\Cards.cs" "src\Editor.cs" ^
-    /r:System.Windows.Forms.dll "src\SettingsWindow.cs" "src\SettingsPlacement.cs" "src\Theme.cs"
+echo Building Agent Monitor for Windows x64...
+set "PUBLISH=--configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false"
+dotnet publish src\AgentMonitor.csproj %PUBLISH% --output build
 if errorlevel 1 goto failed
-"%FX%\csc.exe" /nologo /codepage:65001 /optimize+ /platform:x64 /target:exe /out:"build\PanelSetup.exe" ^
-    /win32icon:"assets\Panel.ico" "setup\Install.cs"
+dotnet publish setup\PanelSetup.csproj %PUBLISH% --output build
 if errorlevel 1 goto failed
+copy /Y LICENSE build\LICENSE >nul || goto failed
 if /i "%~1"=="--build-only" goto success
 "build\PanelSetup.exe"
 if errorlevel 1 goto failed

@@ -5,7 +5,7 @@ using System.Text;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
+using System.Text.Json;
 using Obj=System.Collections.Generic.Dictionary<string,object>;
 
 internal class PanelOptions {
@@ -21,11 +21,45 @@ internal class PanelOptions {
     public static readonly string[] AccentValues={"","#2463CB","#7446C9","#087C65","#A66808","#BA365F"};
     static readonly string[] OldAccents={"","#65AAFF","#A68AFF","#50C9A7","#E8B64B","#F47FA0"};
     public bool OnTop=true, Titles=true, Details=true, Finished=true, Preview=false, Sounds=false;
+    // Only the provider, session ID and completion timestamp belong in preferences.
+    public Dictionary<string,double> Dismissed=new Dictionary<string,double>();
+    const int MaxDismissals=256;
+    const double TimestampTolerance=0.0005; // Half a millisecond for rounded Unix timestamps.
     public List<int> Order=new List<int>{0}, Folded=new List<int>(), AutoCollapse=new List<int>{1};
     public string Heading { get {return "Agent Monitor";} }
     public int Pixels { get {return CustomWidth>0?CustomWidth:Width==2?420:326;} }
     public int Cap { get {return new[]{3,6,12,999}[Rows];} }
     public bool Has(int n){return Order.Contains(n);}
+    static string SessionKey(Row row){return row.agent+":"+row.id;}
+    static bool ValidKey(string key){return Regex.IsMatch(key,@"\A(?:claude|codex):[a-zA-Z0-9_-]{1,128}\z");}
+    static bool ValidTime(double at){return at>0&&double.IsFinite(at);}
+    public bool DismissDone(Row row){
+        if(row==null||row.state!="yourTurn"||!ValidTime(row.at))return false;
+        string key=SessionKey(row);
+        if(!ValidKey(key))return false;
+        if(Dismissed.TryGetValue(key,out var previous)){
+            if(row.at<=previous+TimestampTolerance)return false;
+        }else if(Dismissed.Count>=MaxDismissals){
+            Dismissed.Remove(Dismissed.MinBy(pair=>pair.Value).Key);
+        }
+        Dismissed[key]=row.at;
+        return true;
+    }
+    public bool ShowRow(Row row){
+        if(row==null)return false;
+        if(row.state!="yourTurn")return true;
+        if(!Finished)return false;
+        return !ValidTime(row.at)||!Dismissed.TryGetValue(SessionKey(row),out var at)||
+               Math.Abs(row.at-at)>TimestampTolerance;
+    }
+    // Observe live state only. An older event cannot undo a later dismissal.
+    public void Observe(Row row){
+        if(row==null||Dismissed.Count==0||!ValidTime(row.at))return;
+        string key=SessionKey(row);
+        if(!Dismissed.TryGetValue(key,out var at)||row.at<at-TimestampTolerance)return;
+        if(row.state=="working"||row.blocked||row.state=="interrupted"||
+           (row.state=="yourTurn"&&row.at>at+TimestampTolerance))Dismissed.Remove(key);
+    }
     public bool MoveWidget(int widget,int toIndex){
         int from=Order.IndexOf(widget);
         if(from<0 || toIndex<0 || toIndex>=Order.Count || from==toIndex)return false;
@@ -49,6 +83,8 @@ internal class PanelOptions {
         if(CustomWidth<0)CustomWidth=0;
         if(CustomHeight<0)CustomHeight=0;
         Rows=Range(Rows,3);Style=Range(Style,2);
+        Dismissed=(Dismissed??new Dictionary<string,double>()).Where(p=>ValidKey(p.Key)&&ValidTime(p.Value))
+            .OrderByDescending(p=>p.Value).Take(MaxDismissals).ToDictionary(p=>p.Key,p=>p.Value);
         Limits=Limits==2?2:1; // Old Bars preferences now use adaptive Detailed gauges.
         Order=(Order??new List<int>()).Where(x=>x>=0&&x<Names.Length).Distinct().ToList();
         if(Order.Count==0)Order.Add(0);
@@ -59,10 +95,12 @@ internal class PanelOptions {
     }
     public static PanelOptions Load(string root,int fallbackAgent=0){
         try {
-            var js=new JavaScriptSerializer();
-            var fields=js.Deserialize<Obj>(File.ReadAllText(Path.Combine(root,"panel-settings.json")));
-            var s=js.ConvertToType<PanelOptions>(fields);
-            if(!fields.ContainsKey("Agent")||s.Agent<0||s.Agent>2)s.Agent=fallbackAgent;
+            var file=new FileInfo(Path.Combine(root,"panel-settings.json"));
+            if(!file.Exists||file.Length>2_097_152)return new PanelOptions{Agent=fallbackAgent};
+            using var doc=JsonDocument.Parse(File.ReadAllText(file.FullName),new JsonDocumentOptions{MaxDepth=PanelJson.Fields.MaxDepth});
+            var s=doc.RootElement.Deserialize<PanelOptions>(PanelJson.Fields);
+            if(s==null)return new PanelOptions{Agent=fallbackAgent};
+            if(!doc.RootElement.TryGetProperty("Agent",out _)||s.Agent<0||s.Agent>2)s.Agent=fallbackAgent;
             s.Check();return s;
         }catch{return new PanelOptions{Agent=fallbackAgent};}
     }
@@ -70,7 +108,7 @@ internal class PanelOptions {
         try{
             Directory.CreateDirectory(root);
             string path=Path.Combine(root,"panel-settings.json"),tmp=path+".tmp";
-            File.WriteAllText(tmp,new JavaScriptSerializer().Serialize(this));
+            File.WriteAllText(tmp,JsonSerializer.Serialize(this,PanelJson.Fields));
             if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
             return true;
         } catch {return false;}
@@ -109,11 +147,9 @@ internal sealed class SessionLists {
     public readonly List<Row> Waiting=new List<Row>();
     public SessionLists(PanelOptions options,IEnumerable<Row> rows){
         foreach(var row in rows){
-            if(row.blocked){
-                Waiting.Add(row);
-                continue;
-            }
-            if(options.Finished||row.state!="yourTurn")Sessions.Add(row);
+            if(!options.ShowRow(row))continue;
+            if(row.blocked)Waiting.Add(row);
+            else Sessions.Add(row);
         }
     }
     public IEnumerable<int> DisplayOrder(PanelOptions options){
@@ -194,7 +230,6 @@ internal partial class MonitorData {
     string[] recentFiles=new string[0];
     Dictionary<string,string> titles=new Dictionary<string,string>();
     double scanned;
-    static Obj Decode(string line){try{return json.DeserializeObject(line) as Obj;}catch{return null;}}
     void Discover(double now) {
         if(codex==null||now-scanned<8)return;
         scanned=now;
@@ -212,7 +247,7 @@ internal partial class MonitorData {
         foreach(var path in runs.Keys.Except(recentFiles).ToArray())runs.Remove(path);
         titles.Clear();
         foreach(string line in TailLines(Path.Combine(codex,"session_index.jsonl"),512000)){
-            var o=Decode(line);string id=Text(o,"id");
+            var o=PanelJson.Decode(line);string id=Text(o,"id");
             if(IsThread(id))titles[id]=Clean(Text(o,"thread_name"));
         }
     }
@@ -234,7 +269,7 @@ internal partial class MonitorData {
         double progress=0;
         foreach(string line in TailLines(path,768*1024)) {
             if(line.Length>180000 || !line.Contains("\"event_msg\""))continue;
-            var e=Decode(line);
+            var e=PanelJson.Decode(line);
             if(Text(e,"type")!="event_msg")continue;
             double at=Seconds(Text(e,"timestamp"));if(at<1)continue;
             var p=Child(e,"payload");string kind=Text(p,"type");

@@ -9,7 +9,6 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
 using Obj = System.Collections.Generic.Dictionary<string,object>;
 
 internal sealed class Row {
@@ -39,7 +38,6 @@ internal sealed class Row {
 }
 
 internal partial class MonitorData {
-    static readonly JavaScriptSerializer json = new JavaScriptSerializer{MaxJsonLength=1100000,RecursionLimit=55};
     static readonly DateTime epoch = new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
     public static double Now {get{return (DateTime.UtcNow-epoch).TotalSeconds;}}
     readonly string claude, local;
@@ -120,7 +118,7 @@ internal partial class MonitorData {
         try {
             using(var f=Open(file)){
                 if(f.Length>1048576) return null;
-                using(var s=new StreamReader(f,Encoding.UTF8))return json.DeserializeObject(s.ReadToEnd()) as Obj;
+                using(var s=new StreamReader(f,Encoding.UTF8))return PanelJson.Decode(s.ReadToEnd());
             }
         }catch(Exception){return null;}
     }
@@ -203,7 +201,7 @@ internal partial class MonitorData {
             string line=Encoding.UTF8.GetString(data,pos,length);
             if(!line.Contains("\"backgroundTaskId\"") && !line.Contains("async_launched") &&
                !line.Contains("\"queue-operation\""))continue;
-            var e=Decode(line);
+            var e=PanelJson.Decode(line);
             if(Text(e,"sessionId")!=id || Text(e,"isSidechain")=="True")continue;
             string job;
             if(JobNotice(e,out job)){
@@ -237,7 +235,7 @@ internal partial class MonitorData {
             string line=lines[i]; if(line.Length<10)continue;
             if(latest!=null && !line.Contains("\"usage\"")) continue;
             try {
-                var e=json.DeserializeObject(line) as Obj;
+                var e=PanelJson.Decode(line);
                 if(e==null || Text(e,"sessionId")!=id || Text(e,"isSidechain")=="True") continue;
                 DateTimeOffset dt;
                 if(!DateTimeOffset.TryParse(Text(e,"timestamp"),CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out dt))continue;

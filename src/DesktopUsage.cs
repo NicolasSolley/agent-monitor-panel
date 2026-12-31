@@ -6,7 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using System.Web.Script.Serialization;
+using System.Text.Json;
 using System.Windows.Automation;
 
 // Read only Claude Desktop's own accessibility labels and plan meters. There
@@ -127,10 +127,11 @@ internal sealed class DesktopUsage {
         try {
             var file=new FileInfo(Path.Combine(root,"panel-usage.json"));
             if(key<=0||!file.Exists||file.Length>8192)return answer;
-            var previous=new JavaScriptSerializer().Deserialize<Stored>(File.ReadAllText(file.FullName));
+            var previous=JsonSerializer.Deserialize<Stored>(File.ReadAllText(file.FullName),PanelJson.Fields);
             if(previous==null||key!=previous.instance||previous.meters==null)return answer;
             foreach(var m in previous.meters){
-                if(m==null||m.reset<=now||m.at>now+5||m.at<now-86400||m.percent<0||m.percent>100||
+                if(m==null||!double.IsFinite(m.reset)||!double.IsFinite(m.at)||!double.IsFinite(m.percent)||
+                   m.reset<=now||m.at>now+5||m.at<now-86400||m.percent<0||m.percent>100||
                    (m.minutes!=300&&m.minutes!=10080)||m.reset-m.at>m.minutes*60+60)continue;
                 if(!answer.Any(x=>x.minutes==m.minutes))answer.Add(m);
             }
@@ -142,7 +143,7 @@ internal sealed class DesktopUsage {
             Directory.CreateDirectory(root);
             string file=Path.Combine(root,"panel-usage.json"),temp=file+".tmp";
             var data=new Stored{instance=key,meters=values.ToArray()};
-            File.WriteAllText(temp,new JavaScriptSerializer().Serialize(data));
+            File.WriteAllText(temp,JsonSerializer.Serialize(data,PanelJson.Fields));
             if(File.Exists(file))File.Replace(temp,file,null);else File.Move(temp,file);
         }catch(Exception){}
     }

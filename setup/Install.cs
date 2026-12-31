@@ -2,7 +2,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Security.Cryptography;
@@ -12,7 +12,7 @@ internal static class Install {
     const string Url = "https://github.com/paveler/agent-monitor/releases/download/win-v0.1.0/AgentMonitor-0.1.0-portable.exe";
     const string Sha = "C9C31C44BD3B325CC4B01E0B3EFE54242B21AF9B5AA525EA678A1BBF0449AE76";
     const string AppName = "ClaudePanel.exe";
-    static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
+    static readonly string Root = AppContext.BaseDirectory;
 
     static bool Ask(string question) {
         Console.Write(question + " [y/N] ");
@@ -22,9 +22,8 @@ internal static class Install {
     }
 
     static string Hash(string path) {
-        using (var hash = SHA256.Create())
-        using (var stream = File.OpenRead(path))
-            return BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "");
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream));
     }
 
     static void Verify(string file) {
@@ -33,20 +32,24 @@ internal static class Install {
     }
 
     static string Handler(string local) {
-        var file = Path.Combine(local, "bin", "agent-monitor.exe");
+        var bin = Path.Combine(local, "bin");
+        var file = Path.Combine(bin, "agent-monitor.exe");
         if (File.Exists(file)) {
             Verify(file);
             return file;
         }
         // Only reached for an explicitly requested connection. Never replace another installation.
-        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        Directory.CreateDirectory(bin);
         string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
             Console.WriteLine("Downloading the upstream handler from " + Url);
-            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-            using (var client = new WebClient()) {
-                client.Headers[HttpRequestHeader.UserAgent] = "Agent-Monitor-Panel-Setup";
-                client.DownloadFile(Url, temp);
+            using (var client = new HttpClient())
+            using (var request = new HttpRequestMessage(HttpMethod.Get, Url)) {
+                request.Headers.UserAgent.ParseAdd("Agent-Monitor-Panel-Setup");
+                using var response = client.Send(request);
+                response.EnsureSuccessStatusCode();
+                using var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                response.Content.ReadAsStream().CopyTo(output);
             }
             Verify(temp);
             File.Move(temp, file);
@@ -56,7 +59,7 @@ internal static class Install {
         return file;
     }
 
-    static bool UsesDefaultFolder(string folder, string custom) {
+    static bool UsesDefaultFolder(string folder, string? custom) {
         if (String.IsNullOrWhiteSpace(custom)) return true;
         try {
             return Path.IsPathRooted(custom) &&
@@ -70,7 +73,7 @@ internal static class Install {
         string label = agent == "codex" ? "Codex" : "Claude Code";
         string env = agent == "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
         string folder = Path.Combine(home, "." + agent);
-        string custom = Environment.GetEnvironmentVariable(env);
+        string? custom = Environment.GetEnvironmentVariable(env);
         if (!UsesDefaultFolder(folder,custom)) {
             Console.WriteLine("Keeping " + label + " in read-only mode because " + env + " is customized.");
             return;
@@ -106,7 +109,7 @@ internal static class Install {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = local
         };
         using (var proc = Process.Start(start)) {
-            if (!proc.WaitForExit(15000) || proc.ExitCode != 0)
+            if (proc == null || !proc.WaitForExit(15000) || proc.ExitCode != 0)
                 throw new IOException("Unable to confirm connection. Check AgentMonitor\\app.log.");
         }
         if (!File.Exists(config) || File.ReadAllText(config).IndexOf("--hook " + agent,StringComparison.OrdinalIgnoreCase)<0)
@@ -173,7 +176,7 @@ internal static class Install {
                 if (!String.Equals(target.ToString(),exe,StringComparison.OrdinalIgnoreCase))
                     throw new IOException("An unrelated shortcut already has this name.");
             }
-            string directory = Path.GetDirectoryName(exe);
+            string directory = Path.GetDirectoryName(exe) ?? throw new IOException("Missing panel folder.");
             link.SetPath(exe);
             link.SetWorkingDirectory(directory);
             link.SetDescription("Local Claude Code and Codex sessions");
@@ -196,7 +199,7 @@ internal static class Install {
             Console.WriteLine("Installing the display for this Windows user only.");
             var exe = InstallFiles(Root,local);
             Console.WriteLine("Panel installed at " + exe);
-            var license = Path.Combine(Root,"..","LICENSE");
+            var license = Path.Combine(Root,"LICENSE");
             if (File.Exists(license)) File.Copy(license,Path.Combine(local,"AgentMonitor-Panel-LICENSE.txt"),true);
             Console.WriteLine("Local sessions are detected automatically. Press Enter to skip optional hooks.");
             foreach (var agent in new[]{"claude","codex"}) {
@@ -205,7 +208,8 @@ internal static class Install {
             }
             try {Shortcut(desktop,exe);}
             catch(Exception ex) {Console.WriteLine("Could not create shortcut. " + ex.Message);}
-            Process.Start(new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=local});
+            using var panel = Process.Start(new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=local})
+                ?? throw new IOException("Could not start the panel.");
             Console.WriteLine("Panel started. Press Enter to finish.");
             Console.ReadLine();
             return 0;

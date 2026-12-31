@@ -34,7 +34,18 @@ partial class PanelWindow {
         var status=Text(r.label,compact?13:16,Ink(r),true);
         status.ToolTip=r.state=="yourTurn"?"Latest turn finished. No background tasks reported.":r.detail.Length>0?r.detail:r.label;
         var line=new DockPanel {LastChildFill=true};
-        Right(line,chevron);
+        if(r.state=="yourTurn"){
+            var clear=Btn(Symbol("M0,0 L9,9 M0,9 L9,0",Muted,1.4),"Clear finished turn",()=>{
+                if(!opt.DismissDone(r))return;
+                recent.RemoveAll(item=>item.agent==r.agent && item.id==r.id && item.state=="yourTurn" && item.at<=r.at);
+                SavePreferences();
+                last=null;
+                Render();
+            });
+            clear.Margin=new Thickness(3,-3,-4,-3);
+            System.Windows.Automation.AutomationProperties.SetName(clear,"Clear finished turn for "+name);
+            Right(line,clear);
+        }else Right(line,chevron);
         SessionMetadata(line,r);
         line.Children.Add(StatusMark(r));
         if(compact&&opt.Titles&&opt.Agent!=2&&r.title.Length>0){
@@ -54,7 +65,7 @@ partial class PanelWindow {
         row.Width=Double.NaN;row.Height=Double.NaN;row.Margin=new Thickness(6,0,6,opt.Style==2?6:2);
         double pad=compact?5:10;
         row.Padding=new Thickness(9,pad,9,pad);row.CornerRadius=new CornerRadius(9);
-        var natural=r.blocked?Paint(Light?"#FCEBDD":"#392D24"):opt.Style==2?Paint(Surface):Brushes.Transparent;
+        var natural=r.blocked?Paint(Light?(r.state=="error"?"#F2DFE1":"#F4E6D7"):"#392D24"):opt.Style==2?Paint(Surface):Brushes.Transparent;
         row.Background=natural;row.MouseLeave+=(s,e)=>row.Background=natural;
         System.Windows.Automation.AutomationProperties.SetName(row,r.label+" "+name+". Open session");
         return row;
@@ -248,7 +259,7 @@ partial class PanelWindow {
         return String.Join("/",a.name,a.tokens==null?0:a.tokens.at,a.recent.Count,a.series.Count,windows);
     }
     void Render(){
-        var rows=current.rows;
+        var rows=current.rows.Where(opt.ShowRow).ToList();
         double now=MonitorData.Now;
         string key=String.Join("\t",rows.Select(r=>r.key))+"@"+Math.Floor(now/30)+"@"+recent.Count+
             "@"+String.Join(";",current.accounts.Select(a=>UsageKey(a,now)));
@@ -256,7 +267,7 @@ partial class PanelWindow {
             bool attention=last!=null&&rows.Count>0&&rows[0].blocked && !last.Contains(rows[0].key);
             last=key;list.Children.Clear();times.Clear();
             var sessions=new SessionLists(opt,rows);
-            var activity=opt.Has(0)||opt.Has(1) ? recent.Where(r=>!r.blocked).ToList() : recent;
+            var activity=recent.Where(r=>opt.ShowRow(r) && (!r.blocked || (!opt.Has(0) && !opt.Has(1)))).ToList();
             foreach(int n in sessions.DisplayOrder(opt)){
                 // Observe the empty state to clear temporary folds before the next request.
                 bool folded=widgetFolds.IsFolded(n,opt,sessions);

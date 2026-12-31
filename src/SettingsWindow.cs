@@ -142,7 +142,7 @@ partial class PanelWindow {
         settingsScroll=new ScrollViewer{Content=Editor(),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,PanningMode=PanningMode.VerticalOnly};
         dock.Children.Add(settingsScroll);
-        return new Border{CornerRadius=new CornerRadius(16),BorderBrush=Paint(Light?"#C7C8D0":"#505057"),
-            BorderThickness=new Thickness(1),Background=Paint(Light?"#F5F5F8":"#232326"),Child=dock};
+        return new Border{CornerRadius=new CornerRadius(16),BorderBrush=Paint(Outline),
+            BorderThickness=new Thickness(1),Background=Paint(Backdrop),Child=dock};
     }
 }

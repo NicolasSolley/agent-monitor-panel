@@ -3,10 +3,10 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Web.Script.Serialization;
+using Json = System.Text.Json.JsonSerializer;
+using Obj = System.Collections.Generic.Dictionary<string, object>;
 
 internal static class ProfileSmoke {
-    private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static readonly DateTime Start = DateTime.UtcNow.AddMinutes(-2);
     private static readonly double Epoch = (Start - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
     private static readonly string ThreadId = Guid.NewGuid().ToString();
@@ -44,6 +44,42 @@ internal static class ProfileSmoke {
         Put(Path.Combine(root, "session_index.jsonl"), new { id = ThreadId, thread_name = title });
         string day = Start.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
         return Put(Path.Combine(root, "sessions", day, "rollout-" + ThreadId + ".jsonl"), Event("task_started", 0));
+    }
+
+    static void CheckJson(string home) {
+        const long instance = 638724955551234567L;
+        var record = PanelJson.Decode("\uFEFF{\"title\":\"Caf\u00e9 \\u03a9\",\"message\":{\"active\":true," +
+                                      "\"items\":[null,7,638724955551234567,13.25,2.75e2]}}");
+        Check(record["title"] as string == "Caf\u00e9 \u03a9" && record["message"] is Obj,
+              "Unicode session titles and nested objects survive JSON decoding");
+        var message = (Obj)record["message"];
+        var items = (object[])message["items"];
+        Check(message["active"] is true && items[0] == null && (int)items[1] == 7 && (long)items[2] == instance
+              && (decimal)items[3] == 13.25m && (double)items[4] == 275,
+              "Arrays retain nulls, booleans, exact integers, decimals and exponent values");
+        string deep = "{\"items\":" + new string('[', 56) + "0" + new string(']', 56) + "}";
+        string large = "{\"title\":\"" + new string('a', 1_100_000) + "\"}";
+        Check(PanelJson.Decode(deep) == null && PanelJson.Decode(large) == null &&
+              PanelJson.Decode("{\"partial\":") == null && PanelJson.Decode("{\"n\":1e999}") == null,
+              "Oversized, deeply nested, incomplete and non-finite events are ignored");
+
+        var local = Path.Combine(home, "local");
+        var prefs = Path.Combine(local, "AgentMonitor");
+        Directory.CreateDirectory(prefs);
+        File.WriteAllText(Path.Combine(prefs, "panel-settings.json"),
+            "{\"Order\":[2,0],\"Details\":false,\"Heading\":\"legacy\",\"Pixels\":294}", System.Text.Encoding.UTF8);
+        var options = PanelOptions.Load(prefs, 2);
+        Check(options.Agent == 2 && !options.Details && options.Order.SequenceEqual(new[] { 2, 0 }),
+              "A legacy settings file without an agent keeps its layout and uses the detected provider");
+        Put(Path.Combine(prefs, "history.json"), new { claude = new[] { new object[] { Epoch, 42.5, null } } });
+        var account = new MonitorData(home, local, true).Fetch(0).accounts.Single();
+        Check(account.series[300].Single().percent == 42.5, "Nested usage history arrays retain measured percentages");
+        DesktopUsage.Save(prefs, instance, new System.Collections.Generic.List<Meter> {
+            new Meter { at = Epoch, minutes = 300, percent = 21.75, reset = Epoch + 3600 }
+        });
+        Check(DesktopUsage.Load(prefs, instance, Epoch + 60).Single().percent == 21.75
+              && !DesktopUsage.Load(prefs, instance + 1, Epoch + 60).Any(),
+              "Saved usage preserves app start ticks without rounding to a different instance");
     }
 
     static void CheckLists() {
@@ -90,6 +126,61 @@ internal static class ProfileSmoke {
               "Waiting alone counts only sessions that need attention");
         Check(new SessionLists(options, new[] { working, done }).Waiting.Count == 0,
               "Working and finished sessions do not inflate an empty Waiting heading");
+    }
+
+    static void CheckFinishedTurns(string root) {
+        var options = new PanelOptions();
+        var done = new Row { id = "turn", state = "yourTurn", at = Epoch, title = "PrivateTitle",
+                             detail = "PrivateDetail", preview = "PrivatePreview" };
+        var other = new Row { id = "another", state = "yourTurn", at = Epoch - 86400 };
+        var codex = new Row { agent = "codex", id = "turn", state = "yourTurn", at = Epoch };
+        var request = new Row { id = "turn", state = "approval", at = Epoch + 1 };
+        var working = new Row { id = "turn", state = "working", at = Epoch + 1 };
+        Check(options.ShowRow(other) && options.DismissDone(done) && !options.DismissDone(done),
+              "Completed turns remain visible until individually dismissed");
+        var lists = new SessionLists(options, new[] { done, other, codex, request });
+        Check(lists.Sessions.SequenceEqual(new[] { other, codex }) && lists.Waiting.Single() == request,
+              "Dismissing a completion leaves other sessions, matching IDs on other agents and requests visible");
+        Check(options.DismissDone(other) && options.Save(root), "Multiple independent dismissals can be saved");
+        string settings = Path.Combine(root, "panel-settings.json");
+        Check(!File.ReadAllText(settings).Contains("Private"), "Dismissals store no title, detail or preview");
+        options = PanelOptions.Load(root);
+        Check(!options.ShowRow(done) && !options.ShowRow(other) && options.ShowRow(codex),
+              "Only the selected completions stay hidden after reopening");
+        var rounded = new Row { id = "turn", state = "yourTurn", at = Epoch + 0.0001 };
+        options.Observe(rounded);
+        options.Observe(new Row { agent = "codex", id = "turn", state = "working", at = Epoch + 1 });
+        Check(!options.ShowRow(rounded), "Timestamp rounding and activity on another provider keep the dismissal intact");
+        options.Observe(working);
+        Check(options.ShowRow(working) && options.ShowRow(done) && !options.ShowRow(other),
+              "Resumed work clears only its own stale dismissal");
+        options.DismissDone(done);
+        options.Observe(request);
+        Check(options.ShowRow(request) && options.ShowRow(done), "An approval reopens a previously dismissed session");
+        options.DismissDone(done);
+        var next = new Row { id = done.id, state = "yourTurn", at = Epoch + 2 };
+        Check(options.ShowRow(next), "A later completion appears even when the intervening work was missed");
+        options.Observe(next);
+        Check(options.ShowRow(done) && options.DismissDone(next), "The new completion can be dismissed independently");
+        options.Observe(done);
+        options.Observe(working);
+        Check(!options.DismissDone(done) && !options.ShowRow(next),
+              "Stale activity and older clicks cannot undo a newer dismissal");
+        Check(!options.DismissDone(null) && !options.DismissDone(working) && !options.DismissDone(request) &&
+              !options.DismissDone(new Row { state = "yourTurn", at = Epoch }) &&
+              !options.DismissDone(new Row { state = "yourTurn", id = "invalid/id", at = Epoch }) &&
+              !options.DismissDone(new Row { state = "yourTurn", agent = "unknown", id = "x", at = Epoch }) &&
+              new[] { 0d, -1d, double.NaN, double.PositiveInfinity }
+                  .All(at => !options.DismissDone(new Row { state = "yourTurn", id = "x", at = at })),
+              "Invalid rows and active requests cannot be dismissed");
+        for (int i = 0; i < 300; i++)
+            options.DismissDone(new Row { state = "yourTurn", id = "item" + i, at = Epoch + i });
+        Check(options.Dismissed.Count == 256 && options.Save(root) && PanelOptions.Load(root).Dismissed.Count == 256,
+              "Dismissal storage stays bounded across restarts");
+        Put(settings, new { Finished = false });
+        var legacy = PanelOptions.Load(root);
+        Check(!legacy.ShowRow(done) && legacy.ShowRow(request) && legacy.ShowRow(working),
+              "The global finished-turn switch still hides only completed turns");
     }
 
     static void CheckViewSettings(string root) {
@@ -491,7 +582,9 @@ internal static class ProfileSmoke {
         var invalid=new MonitorData(two,localTwo,true,"relative",".");
         Check(invalid.Fetch(2).rows.Count==0,"Invalid overrides cannot fall back to default sessions");
 
+        CheckJson(Path.Combine(root, "JSON compatibility"));
         CheckLists();
+        CheckFinishedTurns(Path.Combine(root, "Finished turns"));
         foreach(int percent in new[]{0,49,50,89,90,100}){
             var gauge=new Meter{percent=percent};
             Check(gauge.Color(false)==(percent<50?"#59AAFF":percent<90?"#FBD052":"#FF6F77") &&

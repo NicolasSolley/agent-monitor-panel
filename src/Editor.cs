@@ -56,7 +56,7 @@ partial class PanelWindow {
     }
     void Switch(StackPanel parent,string name,bool on,Action<bool> set) {
         var line=new DockPanel();
-        var toggle=new Border{Background=Paint(on?palette.Fill:(Light?"#B8BAC2":"#555760")),CornerRadius=new CornerRadius(12),Width=32,Height=18,
+        var toggle=new Border{Background=Paint(on?palette.Fill:(Light?"#8492A4":"#555760")),CornerRadius=new CornerRadius(12),Width=32,Height=18,
           Child=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(8),Background=Paint(on?palette.OnFill:"#FFFFFF"),Margin=new Thickness(2,0,2,0),HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left}};
         if(on)OutlineControl(toggle);
         Right(line,toggle);line.Children.Add(Text(name,12.5,Fg,false));
@@ -160,12 +160,25 @@ partial class PanelWindow {
             }
         };
     }
+    void AddWidget(int n){
+        if(opt.Has(n))return;
+        opt.Order.Add(n);
+        Change();
+        var row=widgetHandles[n];
+        if(row==null)return;
+        row.BringIntoView();
+        if(!SystemParameters.ClientAreaAnimation)return;
+        var highlight=new SolidColorBrush(((SolidColorBrush)Paint(palette.Soft)).Color);
+        row.Background=highlight;
+        highlight.BeginAnimation(Brush.OpacityProperty,new DoubleAnimation(1,0,TimeSpan.FromMilliseconds(850)){
+            BeginTime=TimeSpan.FromMilliseconds(200)});
+    }
     void WidgetLine(StackPanel parent,int n){
         var line=new DockPanel{Margin=new Thickness(3,4,0,4)};
         string name=PanelOptions.Names[n];
         var row=new Border{Child=line};
         if(!opt.Has(n)) {
-            var add=Word("+ Add","Add "+name,()=>{opt.Order.Add(n);Change();},true);add.Width=57;
+            var add=Word("+ Add","Add "+name,()=>AddWidget(n),true);add.Width=57;
             Right(line,add);
         } else if(opt.Order.Count>1){
             var remove=Btn(Symbol("M0,0 L9,9 M0,9 L9,0",Muted,1.4),"Remove "+name,()=>{
@@ -183,6 +196,31 @@ partial class PanelWindow {
         text.Children.Add(Text(name,13,Fg,true));
         var hint=Text(PanelOptions.Hints[n],11.5,Muted,false);hint.Margin=new Thickness(0,2,3,0);hint.ToolTip=PanelOptions.Hints[n];text.Children.Add(hint);
         line.Children.Add(text);parent.Children.Add(row);
+    }
+    void WidgetSection(StackPanel parent,string heading){
+        parent.Children.Add(new Border{Height=1,Margin=new Thickness(3,9,3,1),Background=Paint(Rule)});
+        parent.Children.Add(Caption(heading));
+    }
+    void EmptyBehavior(StackPanel parent,int widget){
+        string name=PanelOptions.Names[widget];
+        var labels=widget==1?new[]{"Show","Collapse","Hide"}:new[]{"Show","Collapse"};
+        int selected=widget==1 && opt.HideEmptyWaiting?2:opt.AutoCollapse.Contains(widget)?1:0;
+        var choices=Segments(labels,selected,i=>{
+            if(i==selected)return;
+            if(widget==1)opt.HideEmptyWaiting=i==2;
+            opt.Folded.Remove(widget);
+            opt.AutoCollapse.Remove(widget);
+            if(i==1)opt.AutoCollapse.Add(widget);
+            Change();
+        });
+        var buttons=((UniformGrid)choices.Child).Children;
+        for(int i=0;i<buttons.Count;i++){
+            var b=(Border)buttons[i];
+            string description=labels[i]+" "+name+" when empty";
+            b.ToolTip=description;
+            AutomationProperties.SetName(b,description);
+        }
+        DisplayRow(parent,name,choices);
     }
     TextBlock Caption(string s){
         var t=Text(s,11,Accent,true);t.Margin=new Thickness(3,11,0,2);return t;
@@ -217,7 +255,7 @@ partial class PanelWindow {
         if(tab==0){
             var active=new DockPanel();
             if(opt.Order.Count>1){
-                var help=Text("Drag rows to reorder",11,Muted,false);
+                var help=Text("Drag to reorder",11,Muted,false);
                 help.Margin=new Thickness(0,11,5,2);
                 Right(active,help);
             }
@@ -226,19 +264,14 @@ partial class PanelWindow {
             var rows=new StackPanel();
             foreach(int n in opt.Order)WidgetLine(rows,n);
             p.Children.Add(rows);
-            if(opt.Has(0) || opt.Has(1))p.Children.Add(Caption("WHEN EMPTY"));
-            if(opt.Has(1))Switch(p,"Hide Waiting on you when empty",opt.HideEmptyWaiting,on=>opt.HideEmptyWaiting=on);
-            foreach(int n in opt.Order){
-                if(!PanelOptions.CanAutoCollapse(n) || (n==1 && opt.HideEmptyWaiting))continue;
-                Switch(p,"Collapse "+PanelOptions.Names[n],opt.AutoCollapse.Contains(n),on=>{
-                    opt.Folded.Remove(n);
-                    if(on)opt.AutoCollapse.Add(n);
-                    else opt.AutoCollapse.Remove(n);
-                });
-            }
             if(opt.Order.Count<PanelOptions.Names.Length){
-                p.Children.Add(Caption("ADD WIDGETS"));
+                WidgetSection(p,"ADD WIDGETS");
                 for(int i=0;i<PanelOptions.Names.Length;i++)if(!opt.Has(i))WidgetLine(p,i);
+            }
+            if(opt.Has(0) || opt.Has(1)){
+                WidgetSection(p,"WHEN EMPTY");
+                if(opt.Has(0))EmptyBehavior(p,0);
+                if(opt.Has(1))EmptyBehavior(p,1);
             }
         }else if(tab==1){
             p.Children.Add(Caption("LAYOUT"));

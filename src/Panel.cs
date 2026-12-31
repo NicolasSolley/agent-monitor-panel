@@ -37,15 +37,17 @@ partial class PanelWindow : Window {
     readonly List<Row> recent=new List<Row>();
     readonly Dictionary<string,string> prior=new Dictionary<string,string>();
     bool primed;
-    string Fg {get{return Light?"#23232A":"#F1F1F3";}}
-    string Muted {get{return Light?"#656572":"#A9A9B3";}}
+    string Backdrop {get{return Light?AccentPalette.LightBackground:"#232326";}}
+    string Outline {get{return Light?"#A9B5C3":"#505057";}}
+    string Fg {get{return Light?"#202936":"#F1F1F3";}}
+    string Muted {get{return Light?"#505D6E":"#A9A9B3";}}
     string Accent {get{return palette.Ink;}}
-    string Surface {get{return Light?"#FFFFFF":"#303035";}}
-    string Rule {get{return Light?"#DCDCE3":"#404045";}}
-    string Hover {get{return Light?"#DFDFE8":"#3F3F46";}}
+    string Surface {get{return Light?"#F5F7FA":"#303035";}}
+    string Rule {get{return Light?"#C1CBD6":"#404045";}}
+    string Hover {get{return Light?"#D3DCE6":"#3F3F46";}}
     bool Light {get{return opt.Theme==1;}}
-    string Ink(Row r){return !Light?r.color:r.state=="error"?"#B12024":r.blocked?"#944000":r.state=="working"?"#1B61A3":r.state=="yourTurn"?"#137553":"#646474";}
-    string AgentColor(string a){return a=="Codex"?(Light?"#3173CD":"#68ACFF"):(Light?"#AF4529":"#EFA383");}
+    string Ink(Row r){return !Light?r.color:r.state=="error"?"#A52932":r.blocked?"#803E0D":r.state=="working"?"#1A558A":r.state=="yourTurn"?"#116447":"#535D70";}
+    string AgentColor(string a){return a=="Codex"?(Light?"#235794":"#68ACFF"):(Light?"#984224":"#EFA383");}
     static Border Space(double h){return new Border{Height=h};}
     Border Divider(){return new Border{Height=1,Background=Paint(Rule),Margin=new Thickness(15,1,15,4)};}
     static void LeftOf(DockPanel panel,UIElement child){DockPanel.SetDock(child,Dock.Left);panel.Children.Add(child);}
@@ -87,7 +89,7 @@ partial class PanelWindow : Window {
            g.Children.Add(new Ellipse {Width=8,Height=8,Fill=Paint(Ink(r))});
            if(SystemParameters.ClientAreaAnimation)halo.BeginAnimation(OpacityProperty,new DoubleAnimation(.08,.32,TimeSpan.FromSeconds(1)){AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever});
         } else if(r.state=="yourTurn"){
-           g.Children.Add(Symbol("M0,4 L3,7 10,0",r.color,1.9));
+           g.Children.Add(Symbol("M0,4 L3,7 10,0",Ink(r),1.9));
         } else if(r.blocked){
            var t=Text(r.state=="question"?"?":"!",13,Ink(r),true); t.HorizontalAlignment=HorizontalAlignment.Center;t.Margin=new Thickness(0,-1,0,0);g.Children.Add(t);
         } else {
@@ -117,7 +119,9 @@ partial class PanelWindow : Window {
             if(selected!=opt.Agent || !IsLoaded)return;
             if(showLimits)usage.Merge(next,data);
             bool alert=false;
+            int previousDismissals=opt.Dismissed.Count;
             foreach(var row in next.rows.OrderBy(r=>r.at)) {
+                opt.Observe(row);
                 string k=row.agent+row.id;
                 string old;bool known=prior.TryGetValue(k,out old);
                 if(!known || old!=row.state) {
@@ -126,6 +130,7 @@ partial class PanelWindow : Window {
                     recent.Insert(0,row);
                 }
             }
+            if(previousDismissals!=opt.Dismissed.Count)opt.Save(data);
             if(recent.Count>5)recent.RemoveRange(5,recent.Count-5);
             primed=true;
             if(alert&&opt.Sounds)System.Media.SystemSounds.Asterisk.Play();
@@ -272,7 +277,7 @@ partial class PanelWindow : Window {
         TextOptions.SetTextFormattingMode(this,TextFormattingMode.Display);
         Place();
         try{
-           using(var ico=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location)){
+           using(var ico=System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath)){
                Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(ico.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
            }
         }catch{}
@@ -339,7 +344,7 @@ partial class PanelWindow : Window {
         head.Children.Add(title);DockPanel.SetDock(head,Dock.Top);container.Children.Add(head);
         var divider=Divider();DockPanel.SetDock(divider,Dock.Top);container.Children.Add(divider);
         container.Children.Add(scroll);
-        Content=new Border{CornerRadius=new CornerRadius(16),BorderBrush=Paint(Light?"#C7C8D0":"#505057"),BorderThickness=new Thickness(1),Background=Paint(Light?"#F5F5F8":"#232326"),Child=ResizeFrame()};
+        Content=new Border{CornerRadius=new CornerRadius(16),BorderBrush=Paint(Outline),BorderThickness=new Thickness(1),Background=Paint(Backdrop),Child=ResizeFrame()};
         Render();
         if(offset>0)scroll.ScrollToVerticalOffset(offset);
         RefreshSettings();
