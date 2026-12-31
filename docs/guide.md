@@ -13,6 +13,29 @@ Local monitoring uses your Windows profile without a separate login or API key. 
 - **Check rate limits.** Add **Usage limits** in **Settings → Widgets** for reported five-hour and weekly percentages and reset times. Add **Token usage** for input and output counts.
 - **Clear a finished task.** Click **×** beside **Done**. The session returns when work resumes.
 
+## Collapse between updates
+
+For long builds or test runs, turn on **Settings → Display → Collapse between updates**. The panel shrinks to a draggable arrow while work continues. Turn the switch off to keep the full panel visible.
+
+<p align="center">
+  <img src="desktop-arrow.png" width="838" alt="The small blue Working arrow sits at the top right while you write. The inset enlarges it for clarity.">
+</p>
+
+New sessions and status changes open the panel for **10 seconds**. Routine progress and usage refreshes leave it collapsed. Questions, approvals and errors keep it open until you respond, the issue clears or you collapse it yourself.
+
+<p align="center">
+  <img src="arrow-states.gif" width="720" alt="The four arrow states are Working in blue, Needs you in pulsing yellow, Done in green and Idle in gray.">
+</p>
+
+The arrow summarizes all the sessions you follow.
+
+- **Blue** means at least one session is working.
+- **Yellow** takes priority when a session needs you, even if others are working. If you collapse a pending request, the arrow pulses until you reopen the panel or the request clears. It stays solid with Windows animations off or high contrast on.
+- **Green** means every visible session is done.
+- **Gray** means the panel is idle, paused or empty.
+
+Click the arrow to keep the panel open. Click **the same spot** to tuck it away until the next update. You can also press Enter or Space when the arrow has focus. Drag the small arrow near the bottom of the screen to open the panel upward.
+
 ## Optional alerts
 
 Expand **Optional alerts** in the installer and select the agents you want to connect. Both boxes start unchecked. Setup offers alerts for detected agents using their default folders. Enabling alerts can download an unsigned third-party helper. Without hooks, the panel can miss prompts that only appear in the app.
@@ -118,21 +141,13 @@ Open the gear beside the pin. Hover over a setting name for a short explanation.
 To recreate the examples, select **Both** in **Agents**. Arrange **Waiting on you**, **Sessions** and **Usage limits** in that order. Hide **Waiting on you** when empty and choose **Detailed** gauges.
 
 <p align="center">
-  <img src="settings.png" width="47%" align="middle" alt="Display settings with the theme, corner shape, glass switch, accent palette and notification sound">
+  <img src="settings.png" width="47%" align="middle" alt="Display settings with Collapse between updates turned on, plus theme, corners, glass, accent and sound controls">
   <img src="agents.png" width="47%" align="middle" alt="Agent selection, local session information and optional Codex alerts">
 </p>
 
-**Display → Collapse between updates** shrinks the panel to a draggable arrow. New sessions and status changes appear for 10 seconds. Questions, approvals and errors stay visible until resolved or manually collapsed. Timer and usage refreshes leave the panel tucked away.
+**Display** controls automatic collapse, theme, accent color, sounds, borders and corner shape. **Frosted glass** needs Windows 11 with transparency effects enabled. High contrast keeps the background solid.
 
-The arrow summarizes all sessions you’re following. **Yellow** means at least one needs you, even if another is working. If you collapse a pending request, the yellow arrow gently pulses until you reopen the panel or the request clears. It stays steady when Windows animations are off or high contrast is on.
-
-**Blue** means work is still running, **green** means all visible sessions are done, and **gray** means idle, paused or empty.
-
-Click the arrow to keep the panel open. Click the up arrow beside the gear to tuck it away until the next update. Both buttons work with Enter or Space.
-
-**Display** also controls the theme, accent color, sounds, borders and corner shape. **Frosted glass** needs Windows 11 with transparency effects enabled. High contrast keeps the background solid.
-
-Drag the top bar to move the panel. It stays within the work area until the pointer reaches another monitor. Drag an edge or corner to resize, or double-click one to restore the starting size. The panel grows to fit new content and scrolls when it reaches the screen height.
+Drag the title bar to move the panel. It stays within the work area until the pointer reaches another monitor. Drag an edge or corner to resize, or double-click one to restore the starting size. The panel grows to fit new content and scrolls when it runs out of room.
 
 </details>
 
