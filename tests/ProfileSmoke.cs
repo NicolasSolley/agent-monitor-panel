@@ -267,7 +267,15 @@ internal static class ProfileSmoke {
         var sessionLists=new SessionLists(options,new[]{new Row{state="question"}});
         Check(!folds.IsFolded(1,options,sessionLists), "Hiding empty Waiting opens pending questions even with a prior manual fold");
         options.HideEmptyWaiting=false;
-        Check(folds.IsFolded(1,options,sessionLists), "Disabling the option restores the saved fold");
+        Check(!folds.IsFolded(1,options,sessionLists),"A saved fold cannot hide an incoming request");
+        folds.Toggle(1,options,false);
+        Check(folds.IsFolded(1,options,sessionLists),"A user can still fold the current request");
+        sessionLists.Waiting.Add(new Row{state="approval",id="next"});
+        Check(!folds.IsFolded(1,options,sessionLists),"A different request reopens a manually folded section");
+        Check(folds.IsFolded(1,options,new SessionLists(options,Array.Empty<Row>())),"Clearing requests restores the saved fold");
+        var metersOnly=new PanelOptions{Order=new[]{3}.ToList()};
+        Check(sessionLists.DisplayOrder(metersOnly).SequenceEqual(new[]{1,3}) && !metersOnly.Has(1),
+            "Requests temporarily appear even on a usage-only panel");
     }
 
     static void CheckWaitingFolds(string root) {
@@ -429,6 +437,78 @@ internal static class ProfileSmoke {
             type = "queue-operation", operation = "enqueue",
             content = "<task-notification>\n<task-id>" + jobId + "</task-id>\n<status>completed</status>\n</task-notification>"
         });
+    }
+
+    static void CheckConcurrentPrompts(string home){
+        string local=Path.Combine(home,"local");
+        string log=Claude(Path.Combine(home,".claude"),"Inbox");
+        void Entry(int t,string type,object message,string promptSource=""){
+            Append(log,new{sessionId=ThreadId,type,timestamp=Start.AddSeconds(t).ToString("o"),message,promptSource});
+        }
+        void Final(int t,string text){
+            Entry(t,"assistant",new{role="assistant",stop_reason="end_turn",content=new[]{new{type="text",text}}});
+        }
+        void Tool(int t,string name,string id){
+            Entry(t,"assistant",new{stop_reason="tool_use",content=new[]{new{type="tool_use",name,id,
+                input=new{questions=new[]{new{question="Which tests should run?"}}}}}});
+        }
+        void Result(int t,string id){
+            Entry(t,"user",new{content=new[]{new{type="tool_result",tool_use_id=id,content="Should I continue?"}}});
+        }
+        var reader=new MonitorData(home,local,true);
+        Row Get()=>reader.Fetch(0).rows.Single();
+        Append(log,new{sessionId=ThreadId,type="user",timestamp=Start.AddSeconds(1).ToString("o"),
+            toolUseResult=new{backgroundTaskId="job_1"}});
+        const string question="Should I carry on with the remaining checks?";
+        Final(2,"The first test passed.\n\n"+question);
+        Hook(local,"working",3);
+        Append(log,new{sessionId=ThreadId,timestamp=Start.AddSeconds(3).AddMilliseconds(30).ToString("o"),
+            type="system",subtype="stop_hook_summary",preventedContinuation=false});
+        var first=Get();
+        Check(first.state=="question" && first.preview==question && first.blocked,
+            "A direct final question beats the Claude stop summary, busy hook and concurrent command");
+        Entry(4,"user",new{content="<task-notification>Update</task-notification>"},"system");
+        Append(log,new{sessionId=ThreadId,type="user",timestamp=Start.AddSeconds(5).ToString("o"),
+            message=new{content="Context"},isMeta=true});
+        Tool(6,"Read","unrelated");
+        Result(7,"unrelated");
+        Final(8,"More checks passed.");
+        Hook(local,"yourTurn",9);
+        Check(Get().state=="question" && Get().at==first.at,"Unrelated background progress keeps the original question and time");
+        reader=new MonitorData(home,local,true);
+        Check(Get().preview==question,"Reopening recovers the unanswered question");
+        Entry(10,"user",new{content="Continue"},"human");
+        Check(Get().state=="working","Answering a final question restores any background work");
+        Tool(11,"AskUserQuestion","ask_1");
+        Tool(12,"Bash","test");
+        Result(13,"test");
+        CompleteJob(log,"job_1",14);
+        Check(Get().state=="question" && Get().preview=="Which tests should run?",
+            "Only the matching Claude result resolves a structured prompt");
+        Result(15,"ask_1");
+        Check(Get().state=="working","A matching Claude answer clears Waiting");
+        Tool(16,"ExitPlanMode","review");
+        Final(17,"A different check is complete.");
+        Check(Get().state=="plan","Plan review survives unrelated completion");
+        Result(18,"review");
+        Final(19,"What happened?\nThe issue is fixed.");
+        Check(Get().state=="yourTurn","An answered question heading stays Done");
+        Final(20,"> Should I retry?");
+        Check(Get().state=="yourTurn","Quoted questions do not request input");
+        Final(21,"Finished. **Would you like me to run it?**");
+        Check(Get().state=="question","Formatted requests at the end of a reply are detected");
+        Entry(22,"user",new{content="[Request interrupted by user]"});
+        Check(Get().state=="interrupted","An explicit interruption clears a pending question");
+        var prefs=new PanelOptions();
+        Check(!prefs.FrostedGlass && !prefs.SquareCorners && !prefs.HideWindowBorders,"New profiles start with outlined, rounded solid panels");
+        prefs.SquareCorners=true;
+        prefs.HideWindowBorders=true;
+        prefs.FrostedGlass=true;
+        Check(prefs.Save(local) && PanelOptions.Load(local).FrostedGlass,"Glass is remembered on restart");
+        Check(PanelOptions.Load(local).SquareCorners,"Square corners survive restart independently of the theme");
+        Check(PanelOptions.Load(local).HideWindowBorders,"The border preference survives restart");
+        prefs.FrostedGlass=false;
+        Check(prefs.Save(local) && PanelOptions.Load(local).SquareCorners,"Disabling glass keeps the corner preference");
     }
 
     static void CheckBackground(string home, int jobCount) {
@@ -595,6 +675,8 @@ internal static class ProfileSmoke {
         CheckViewSettings(Path.Combine(root, "View preferences"));
         CheckWidgetOrder(Path.Combine(root, "Widget order"));
         CheckRequestRouting(Path.Combine(root,"Input routing"));
+        CheckConcurrentPrompts(Path.Combine(root,"Concurrent prompts"));
+        CodexPromptsSmoke.Check(Path.Combine(root,"Codex prompts"));
         CheckWaitingFolds(Path.Combine(root, "Widget preferences"));
         CheckWidgetContent(Path.Combine(root, "Legacy widget folds"));
         CheckDesktopUsage();

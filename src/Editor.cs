@@ -30,37 +30,54 @@ partial class PanelWindow {
         var t=Text(label,12,active?palette.OnSoft:Fg,true);t.HorizontalAlignment=HorizontalAlignment.Center;
         return Cell(t,tip,fn,active);
     }
-    Border Segments(string[] choices,int selected,Action<int> set){
+    Border Segments(string[] choices,int selected,Action<int> set,string setting=null){
         var g=new UniformGrid{Rows=1,Columns=choices.Length};
         for(int i=0;i<choices.Length;i++){
-            int idx=i;g.Children.Add(Word(choices[i],choices[i],()=>set(idx),idx==selected));
+            int idx=i;
+            var choice=Word(choices[i],choices[i],()=>set(idx),idx==selected);
+            Explain(choice,SettingDescription(setting??choices[i]));
+            g.Children.Add(choice);
         }
         return new Border{Child=g,CornerRadius=new CornerRadius(8),Padding=new Thickness(2),Background=Paint(Light?Surface:"#29292E")};
     }
-    void DisplayRow(StackPanel parent,string name,FrameworkElement control){
+    void DisplayRow(StackPanel parent,string name,FrameworkElement control,string description=null){
         var row=new Grid{Margin=new Thickness(4,3,4,3)};
         row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(32,GridUnitType.Star)});
         row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(68,GridUnitType.Star)});
         var label=Para(name,12.5,Fg);label.Margin=new Thickness(0,0,6,0);
+        Explain(label,description??SettingDescription(name));
         Grid.SetColumn(control,1);row.Children.Add(label);row.Children.Add(control);
         parent.Children.Add(row);
     }
     void Choose(StackPanel parent,string name,string[] labels,int value,Action<int> set){
-        var choices=Segments(labels,value,i=>{set(i);Change();});
+        var choices=Segments(labels,value,i=>{set(i);Change();},name);
         if(tab==1){
             DisplayRow(parent,name,choices);
         }else{
             var t=Text(name,12.5,Fg,true);t.Margin=new Thickness(3,9,0,6);parent.Children.Add(t);
+            Explain(t,SettingDescription(name));
             parent.Children.Add(choices);
         }
     }
-    void Switch(StackPanel parent,string name,bool on,Action<bool> set) {
+    void Switch(StackPanel parent,string name,bool on,Action<bool> set,Action refresh=null) {
         var line=new DockPanel();
         var toggle=new Border{Background=Paint(on?palette.Fill:(Light?"#8492A4":"#555760")),CornerRadius=new CornerRadius(12),Width=32,Height=18,
           Child=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(8),Background=Paint(on?palette.OnFill:"#FFFFFF"),Margin=new Thickness(2,0,2,0),HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left}};
         if(on)OutlineControl(toggle);
         Right(line,toggle);line.Children.Add(Text(name,12.5,Fg,false));
-        parent.Children.Add(Cell(line,name+(on?" on":" off"),()=>{set(!on);Change();},false));
+        var cell=Cell(line,name+(on?" on":" off"),()=>{set(!on);if(refresh!=null)refresh();else Change();},false);
+        Explain(cell,SettingDescription(name));
+        parent.Children.Add(cell);
+    }
+    void ChangeFrame(){
+        // Keep both window surfaces and live rows in place while changing the outline.
+        SavePreferences();
+        panelGlass.Refresh();
+        settingsGlass?.Refresh();
+        if(settingsScroll==null)return;
+        double offset=settingsScroll.VerticalOffset;
+        settingsScroll.Content=Editor();
+        settingsScroll.ScrollToVerticalOffset(offset);
     }
     sealed class WidgetDrag {
         public StackPanel Rows;
@@ -179,11 +196,13 @@ partial class PanelWindow {
         var row=new Border{Child=line};
         if(!opt.Has(n)) {
             var add=Word("+ Add","Add "+name,()=>AddWidget(n),true);add.Width=57;
+            Explain(add,"Add "+name+" to the bottom of your panel.");
             Right(line,add);
         } else if(opt.Order.Count>1){
             var remove=Btn(Symbol("M0,0 L9,9 M0,9 L9,0",Muted,1.4),"Remove "+name,()=>{
                 opt.Order.Remove(n);opt.Folded.Remove(n);Change();
             });
+            Explain(remove,"Remove "+name+" from the panel. You can add it again below.");
             Right(line,remove);
             var dots=new UniformGrid{Rows=3,Columns=2,Width=14,Height=20,Margin=new Thickness(9,0,10,0),
                 ToolTip="Drag anywhere on this row to reorder"};
@@ -194,7 +213,8 @@ partial class PanelWindow {
         }
         var text=new StackPanel();
         text.Children.Add(Text(name,13,Fg,true));
-        var hint=Text(PanelOptions.Hints[n],11.5,Muted,false);hint.Margin=new Thickness(0,2,3,0);hint.ToolTip=PanelOptions.Hints[n];text.Children.Add(hint);
+        var hint=Text(PanelOptions.Hints[n],11.5,Muted,false);hint.Margin=new Thickness(0,2,3,0);text.Children.Add(hint);
+        Explain(text,SettingDescription(name));
         line.Children.Add(text);parent.Children.Add(row);
     }
     void WidgetSection(StackPanel parent,string heading){
@@ -217,13 +237,16 @@ partial class PanelWindow {
         for(int i=0;i<buttons.Count;i++){
             var b=(Border)buttons[i];
             string description=labels[i]+" "+name+" when empty";
-            b.ToolTip=description;
+            Explain(b,EmptyDescription(labels[i]));
             AutomationProperties.SetName(b,description);
         }
-        DisplayRow(parent,name,choices);
+        DisplayRow(parent,name,choices,widget==1?
+            "Show an empty section, keep just the heading or hide it completely. A new request always opens it.":
+            "Keep Sessions visible when empty or collapse it to its heading until activity returns.");
     }
     TextBlock Caption(string s){
-        var t=Text(s,11,Accent,true);t.Margin=new Thickness(3,11,0,2);return t;
+        var t=Text(s,11,Accent,true);t.Margin=new Thickness(3,11,0,2);
+        Explain(t,SettingDescription(s));return t;
     }
     bool HooksPresent(){
         try {
@@ -256,6 +279,7 @@ partial class PanelWindow {
             var active=new DockPanel();
             if(opt.Order.Count>1){
                 var help=Text("Drag to reorder",11,Muted,false);
+                Explain(help,SettingDescription("ON YOUR PANEL"));
                 help.Margin=new Thickness(0,11,5,2);
                 Right(active,help);
             }
@@ -276,6 +300,15 @@ partial class PanelWindow {
         }else if(tab==1){
             p.Children.Add(Caption("LAYOUT"));
             Choose(p,"Appearance",new[]{"Dark","Light"},opt.Theme,i=>opt.Theme=i);
+            DisplayRow(p,"Corners",Segments(new[]{"Rounded","Square"},opt.SquareCorners?1:0,i=>{
+                if(opt.SquareCorners==(i==1))return;
+                opt.SquareCorners=i==1;
+                ChangeFrame();
+            },"Corners"));
+            Switch(p,"Hide window borders",opt.HideWindowBorders,b=>opt.HideWindowBorders=b,ChangeFrame);
+            Switch(p,"Frosted glass",opt.FrostedGlass,b=>opt.FrostedGlass=b,ChangeFrame);
+            if(opt.FrostedGlass && !panelGlass.Available)
+                p.Children.Add(Para("Using a solid background. Glass needs Windows 11 with transparency effects enabled and high contrast off.",12,Muted));
             DisplayRow(p,"Accent color",AccentPicker());
             Choose(p,"Session layout",new[]{"List","Compact","Cards"},opt.Style,i=>opt.Style=i);
             Choose(p,"Sessions to show",new[]{"3","6","12","All"},opt.Rows,i=>{opt.Rows=i;expanded=false;});
@@ -304,7 +337,9 @@ partial class PanelWindow {
                 else if(!reader.DefaultCodexHome)p.Children.Add(Para("Using CODEX_HOME. Automatic hook setup requires the default Codex folder.",12.5,Muted));
                 else if(File.Exists(Path.Combine(data,"bin","agent-monitor.exe"))){
                     p.Children.Add(Para("Local status may lag. Connect hooks for approval alerts, then review them in Codex settings.",12.5,Muted));
-                    p.Children.Add(Space(7));p.Children.Add(Word("Connect Codex alerts…","Set up Codex hooks",ConnectCodex,true));
+                    var connect=Word("Connect Codex alerts…","Set up Codex hooks",ConnectCodex,true);
+                    Explain(connect,SettingDescription("Connect Codex alerts…"));
+                    p.Children.Add(Space(7));p.Children.Add(connect);
                 }
                 else p.Children.Add(Para("Local status may lag. For approval alerts, run Setup.cmd in your copy of the project and review the hooks in Codex settings.",12.5,Muted));
             }

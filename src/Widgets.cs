@@ -13,6 +13,7 @@ internal class PanelOptions {
     public static readonly string[] Hints={"Live status and session titles","Questions, approvals and errors","Working, needs you and done","Percent used and reset times","Limit history or recent token activity","Latest reported input and output","Last five status changes while open"};
     public int Agent=0, Theme=0, Width=1, Style=0, Rows=1, Limits=1;
     public bool DesktopMeters=true;
+    public bool FrostedGlass=false,SquareCorners=false,HideWindowBorders=false;
     // Zero keeps the original width or lets the panel follow its content height.
     public int CustomWidth, CustomHeight;
     public bool HideEmptyWaiting=false;
@@ -123,7 +124,12 @@ internal sealed class WidgetFolds {
         requests.Clear();
     }
     public bool IsFolded(int n,PanelOptions options,SessionLists lists){
-        if(!options.Automatic(n))return options.Folded.Contains(n);
+        // A saved manual fold should never conceal a new request. Keep a click
+        // to fold the current set effective until a different request arrives.
+        if(!options.Automatic(n) && (n!=1 || lists.Waiting.Count==0)){
+            if(n==1){requests.Remove(n);temporary.Remove(n);}
+            return options.Folded.Contains(n);
+        }
         bool empty=(n==0?lists.Sessions:lists.Waiting).Count==0;
         var current=new HashSet<string>(lists.Waiting.Select(r=>String.Join("\n",r.agent,r.id,r.state,r.at.ToString("R",CultureInfo.InvariantCulture))));
         HashSet<string> previous;
@@ -136,7 +142,8 @@ internal sealed class WidgetFolds {
         return folded;
     }
     public void Toggle(int n,PanelOptions options,bool currentlyFolded){
-        if(options.Automatic(n))temporary[n]=!currentlyFolded;
+        if(options.Automatic(n) || n==1 && requests.TryGetValue(1,out var pending) && pending.Count>0)
+            temporary[n]=!currentlyFolded;
         else if(currentlyFolded)options.Folded.Remove(n);
         else if(!options.Folded.Contains(n))options.Folded.Add(n);
     }
@@ -154,7 +161,7 @@ internal sealed class SessionLists {
     }
     public IEnumerable<int> DisplayOrder(PanelOptions options){
         // Bring requests into view without rewriting the user's saved order.
-        if(Waiting.Count>0 && (options.Has(0)||options.Has(1)))
+        if(Waiting.Count>0)
             return new[]{1}.Concat(options.Order.Where(n=>n!=1));
         return options.Order;
     }
@@ -220,9 +227,11 @@ internal partial class MonitorData {
         }catch{return new string[0];}
     }
     class Run {
-        public Row current;
+        public Row activity;
+        public readonly List<CodexPrompt> prompts=new List<CodexPrompt>();
+        public Row current {get{return prompts.Count>0?prompts[0].row:activity;}}
         public bool background;
-        public long length,write;
+        public long length,write,offset;
         public Sample tokens;
         public List<Meter> meters=new List<Meter>();
     }
@@ -242,7 +251,7 @@ internal partial class MonitorData {
         foreach(var d in days)paths.AddRange(Files(Path.Combine(codex,"sessions",d),"rollout-*.jsonl"));
         // Windows can keep the last-write time unchanged while Codex holds the file open.
         recentFiles=paths.OrderByDescending(File.GetLastWriteTimeUtc).Take(32)
-            .Concat(runs.Where(x=>!x.Value.background && x.Value.current!=null && now-x.Value.current.at<21600).Select(x=>x.Key))
+            .Concat(runs.Where(x=>!x.Value.background && x.Value.current is Row r && now-r.at<(r.blocked?86400:21600)).Select(x=>x.Key))
             .Distinct().ToArray();
         foreach(var path in runs.Keys.Except(recentFiles).ToArray())runs.Remove(path);
         titles.Clear();
@@ -255,8 +264,8 @@ internal partial class MonitorData {
         var fi=new FileInfo(path);Run old;
         runs.TryGetValue(path,out old);
         if(old!=null&&(old.background||old.write==fi.LastWriteTimeUtc.Ticks&&old.length==fi.Length))return old;
-        var run=new Run {length=fi.Length,write=fi.LastWriteTimeUtc.Ticks};
-        if(old==null||old.length<4096||fi.Length<old.length){
+        var run=old!=null && fi.Length>old.length?old:new Run();
+        if(run.length<4096){
             using(var stream=Open(path)){
                 var bytes=new byte[4096];
                 string first=Encoding.UTF8.GetString(bytes,0,stream.Read(bytes,0,bytes.Length)).Split('\n')[0];
@@ -265,15 +274,13 @@ internal partial class MonitorData {
                 }
             }
         }
-        if(old!=null&&fi.Length>=old.length){run.current=old.current;run.tokens=old.tokens;}
-        double progress=0;
-        foreach(string line in TailLines(path,768*1024)) {
-            if(line.Length>180000 || !line.Contains("\"event_msg\""))continue;
-            var e=PanelJson.Decode(line);
-            if(Text(e,"type")!="event_msg")continue;
+        foreach(var e in CodexEvents(path,run,fi.Length)) {
             double at=Seconds(Text(e,"timestamp"));if(at<1)continue;
             var p=Child(e,"payload");string kind=Text(p,"type");
-            if(kind=="item_completed" || kind=="raw_response_completed")progress=at;
+            if(Text(e,"type")=="response_item"){
+                CodexResponse(run,id,p,kind,at);
+                continue;
+            }
             if(kind=="token_count"){
                 var counts=Child(Child(p,"info"),"last_token_usage");
                 if(counts!=null&&Num(counts,"output_tokens")>0)
@@ -284,23 +291,10 @@ internal partial class MonitorData {
                     var w=Child(rates,key);
                     if(w!=null&&Text(w,"used_percent")!="")run.meters.Add(new Meter{at=at,percent=Num(w,"used_percent"),minutes=Num(w,"window_minutes"),reset=Num(w,"resets_at")});
                 }
-                continue;
-            }
-            string state=null;
-            switch(kind) {
-                case "task_started":case "turn_started":case "user_message":case "exec_command_end":case "patch_apply_end":state="working";break;
-                case "task_complete":case "turn_complete":state="yourTurn";break;
-                case "turn_aborted":state="interrupted";break;
-                case "exec_approval_request":case "apply_patch_approval_request":case "request_permissions":state="approval";break;
-                case "request_user_input":case "elicitation_request":state="question";break;
-                case "error":state="error";break;
-            }
-            if(state!=null)run.current=new Row{agent="codex",id=id,state=state,at=at};
+                if(run.meters.Count>1024)run.meters.RemoveRange(0,128);
+            }else CodexEvent(run,id,p,kind,at);
         }
-        // A long-running turn's start can already be outside the bounded read.
-        // Never replace a permission prompt or infer completion from inactivity.
-        if(progress>0 && (run.current==null || (progress>run.current.at && (run.current.state=="working" || run.current.state=="yourTurn" && progress-run.current.at>4))))
-            run.current=new Row{agent="codex",id=id,at=progress,state="working"};
+        run.length=fi.Length;run.write=fi.LastWriteTimeUtc.Ticks;
         runs[path]=run;return run;
     }
     void Codex(Board b,Account account,double now) {
@@ -316,6 +310,7 @@ internal partial class MonitorData {
             foreach(var m in r.meters)account.Add(m.percent,m.minutes,m.reset,m.at);
             if(r.tokens!=null && (account.tokens==null || r.tokens.at>account.tokens.at))account.tokens=r.tokens;
             if(r.background)continue;
+            r.prompts.RemoveAll(x=>now-x.row.at>=86400);
             if(r.current!=null && now-r.current.at<(r.current.blocked?86400:r.current.state=="working"?14400:21600)){
                 var row=r.current;row.title=titles.ContainsKey(id)?titles[id]:"Codex session";
                 byId[id]=row;
@@ -327,9 +322,18 @@ internal partial class MonitorData {
             var r=new Row{id=id,agent="codex",state=HookState(o),at=Num(o,"updated"),title=Clean(Text(o,"title"))};
             if(now-r.at>(r.blocked?86400:21600)) continue;
             if(r.title=="")r.title=titles.ContainsKey(id)?titles[id]:Project(o);
-            if(r.state=="yourTurn"||r.state=="question")r.preview=Clean(Text(o,"detail"));
+            if(r.state=="yourTurn"||r.state=="question"){
+                r.preview=QuestionPreview(Text(o,"detail"));
+                if(r.preview=="")r.preview=Clean(Text(o,"detail"));
+            }
             Row existing;
-            if(!byId.TryGetValue(id,out existing)||r.at>=existing.at)byId[id]=r;
+            if(byId.TryGetValue(id,out existing)){
+                if(r.at<existing.at)continue;
+                // A generic hook may describe a different tool in this same turn.
+                if((existing.state=="question"||existing.state=="approval") &&
+                    (r.state=="working"||r.state=="yourTurn"||r.state=="idle"))continue;
+            }
+            byId[id]=r;
         }
         b.rows.AddRange(byId.Values);
     }

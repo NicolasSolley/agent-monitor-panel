@@ -111,7 +111,8 @@ partial class PanelWindow {
             }
             var button=Btn(swatch,label,()=>{if(custom)PickCustomColor();else{opt.AccentColor=value;opt.CustomAccent=false;Change();}});
             button.Width=Double.NaN;button.Height=30;
-            button.ToolTip=custom?label+" · "+palette.Fill:label;
+            Explain(button,custom?"Open the color picker to choose a custom accent. Current color "+palette.Fill+".":
+                i==0?"Use a neutral accent for the controls and pin.":"Use "+AccentNames[i].ToLowerInvariant()+" for the controls and pin.");
             choices.Children.Add(button);
         }
         return choices;

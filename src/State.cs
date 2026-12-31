@@ -53,6 +53,7 @@ internal partial class MonitorData {
         public string path;
         public long len,stamp,jobOffset;
         public Row data;
+        public readonly Dictionary<string,Row> prompts=new Dictionary<string,Row>();
         public double searched,lastJobNotice;
         public readonly Dictionary<string,double> jobs=new Dictionary<string,double>();
     }
@@ -147,7 +148,9 @@ internal partial class MonitorData {
     }
     static string HookState(Obj o){
         string state=Text(o,"state");
-        if(state=="yourTurn")return Text(o,"detail").StartsWith("Stopped with an error")?"error":state;
+        if(state=="yourTurn" && Text(o,"detail").StartsWith("Stopped with an error"))return "error";
+        if(state=="yourTurn" || FallbackState(state)=="yourTurn")
+            return QuestionPreview(Text(o,"detail"))!=""?"question":"yourTurn";
         return FallbackState(state);
     }
     static string Action(string tool) {
@@ -174,10 +177,10 @@ internal partial class MonitorData {
         job=m.Groups[1].Value;
         return true;
     }
-    static void TrackJobs(FileStream f,string id,Tail t) {
+    static void TrackUpdates(FileStream f,string id,Tail t) {
         long end=f.Length;
         if(end<t.len) {
-            t.jobs.Clear();
+            t.jobs.Clear();t.prompts.Clear();
             t.jobOffset=0;
             t.lastJobNotice=0;
         }
@@ -200,10 +203,13 @@ internal partial class MonitorData {
             if(length<20 || length>1048576)continue;
             string line=Encoding.UTF8.GetString(data,pos,length);
             if(!line.Contains("\"backgroundTaskId\"") && !line.Contains("async_launched") &&
-               !line.Contains("\"queue-operation\""))continue;
+               !line.Contains("\"queue-operation\"") && !line.Contains("\"end_turn\"") &&
+               !line.Contains("\"stop_sequence\"") && !line.Contains("\"AskUserQuestion\"") &&
+               !line.Contains("\"ExitPlanMode\"") && !(t.prompts.Count>0 && line.Contains("\"user\"")))continue;
             var e=PanelJson.Decode(line);
             if(Text(e,"sessionId")!=id || Text(e,"isSidechain")=="True")continue;
             string job;
+            TrackClaudePrompt(t,e);
             if(JobNotice(e,out job)){
                 t.jobs.Remove(job);
                 t.lastJobNotice=Math.Max(t.lastJobNotice,Seconds(Text(e,"timestamp")));
@@ -291,7 +297,7 @@ internal partial class MonitorData {
         try {
             if(t.path==null || !File.Exists(t.path)){
                 if(now-t.searched<8)return null;
-                t.searched=now;t.data=null;t.len=0;t.path=null;t.jobs.Clear();t.jobOffset=0;t.lastJobNotice=0;
+                t.searched=now;t.data=null;t.len=0;t.path=null;t.jobs.Clear();t.prompts.Clear();t.jobOffset=0;t.lastJobNotice=0;
                 string root=Path.Combine(claude,"projects");
                 foreach(var dir in Directory.GetDirectories(root)) {
                     string path=Path.Combine(dir,id+".jsonl");
@@ -302,7 +308,7 @@ internal partial class MonitorData {
             var info=new FileInfo(t.path);
             if(t.len!=info.Length || t.stamp!=info.LastWriteTimeUtc.Ticks) {
                 using(var file=Open(t.path)) {
-                    TrackJobs(file,id,t);
+                    TrackUpdates(file,id,t);
                     Sample sample;
                     var found=LastEvent(file,id,out sample);
                     if(sample!=null && (claudeSample==null || sample.at>claudeSample.at))claudeSample=sample;
@@ -323,7 +329,10 @@ internal partial class MonitorData {
             if(Text(o,"agent")!="claude"||!Valid(id))continue;
             var state=HookState(o);
             var r=new Row {id=id,state=state,host=Text(o,"hostSessionId"),title=Clean(Text(o,"title")),pid=(int)Num(o,"pid"),at=Num(o,"updated")};
-            if(state=="question" || state=="yourTurn")r.preview=Clean(Text(o,"detail"));
+            if(state=="question" || state=="yourTurn"){
+                r.preview=QuestionPreview(Text(o,"detail"));
+                if(r.preview=="")r.preview=Clean(Text(o,"detail"));
+            }
             if(r.title=="")r.title=Project(o);
             if(!hooks.ContainsKey(id)||hooks[id].at<r.at)hooks[id]=r;
         }
@@ -358,6 +367,7 @@ internal partial class MonitorData {
                 }
             }
             var tail=cache[id];
+            ApplyClaudePrompt(r,tail,prompted);
             int active=tail.jobs.Values.Count(at=>now-at<86400);
             if(tail.lastJobNotice>r.at && !r.blocked && r.state!="interrupted") {
                 r.state="working";r.at=tail.lastJobNotice;r.preview="";r.detail="";
@@ -378,6 +388,10 @@ internal partial class MonitorData {
             if(now-h.at>(h.blocked?86400:21600))continue;
             if(!fixture && h.pid>0 && !Alive(h.pid) && h.state!="yourTurn" && h.state!="error")continue;
             if(!IsLocalId(h.host) && !fixture && h.pid<=0)continue;
+            if(claude!=null && !h.blocked){
+                Transcript(h.id,now);
+                ApplyClaudePrompt(h,cache[h.id],0);
+            }
             live[h.id]=h;
         }
         foreach(var id in cache.Keys.ToArray())if(!live.ContainsKey(id))cache.Remove(id);

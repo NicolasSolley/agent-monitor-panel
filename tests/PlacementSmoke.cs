@@ -13,6 +13,30 @@ public static class PlacementSmoke {
     public static void Check() {
         var screen = new Rect(0, 0, 1920, 1080);
         var start = new Rect(200, 220, 326, 300);
+        var work = new Rect(48, 30, 1872, 1002);
+        foreach (int x in new[] { -1, 1 })
+        foreach (int y in new[] { -1, 1 }) {
+            var proposed = new Rect(x * 3000, y * 2000, 326, 300);
+            var flush = new Rect(x < 0 ? work.Left : work.Right - 326,
+                                 y < 0 ? work.Top : work.Bottom - 300, 326, 300);
+            if (SettingsPlacement.Within(proposed, work) != flush ||
+                SettingsPlacement.Within(flush, work) != flush)
+                throw new InvalidOperationException("All four corners must meet the work area exactly");
+            var settings = SettingsPlacement.Beside(flush, work, 690, x);
+            if (!work.Contains(settings) || settings.IntersectsWith(flush))
+                throw new InvalidOperationException("Settings must stay beside the panel at screen edges");
+        }
+        var nearEdge = new Rect(48.5, 31.25, 326, 300);
+        if (SettingsPlacement.Within(nearEdge, work) != nearEdge ||
+            SettingsPlacement.Within(new Rect(100, 700, 326, 500), work) != new Rect(100, 532, 326, 500))
+            throw new InvalidOperationException("In-bounds positions must not snap, and growth must clear the taskbar");
+        Console.WriteLine("PASS  Moving and growing respect the taskbar, exact corners and settings placement");
+        var secondary = new Rect(-1600, -900, 1600, 852);
+        if (SettingsPlacement.Within(start, secondary) != new Rect(-326, -348, 326, 300) ||
+            SettingsPlacement.Within(new Rect(-1500, -820, 326, 300), work) != new Rect(48, 30, 326, 300) ||
+            SettingsPlacement.Within(new Rect(400, 500, 1920, 1080), secondary) != secondary)
+            throw new InvalidOperationException("Cross-monitor positions or oversized saved panels must stay visible");
+        Console.WriteLine("PASS  Crossing displays respects negative origins and smaller work areas");
         foreach (int x in new[] { -1, 0, 1 })
         foreach (int y in new[] { -1, 0, 1 }) {
             if (x == 0 && y == 0) continue;

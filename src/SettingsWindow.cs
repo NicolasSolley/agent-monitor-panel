@@ -79,6 +79,7 @@ partial class PanelWindow {
         };
         TextOptions.SetTextFormattingMode(side,TextFormattingMode.Display);
         settingsWindow=side;
+        settingsGlass=new Glass(this,side);
         side.PreviewKeyDown+=SettingsEscape;
         side.Closed+=(s,e)=>{
             EndWidgetDrag(false);
@@ -86,6 +87,7 @@ partial class PanelWindow {
             if(settingsScroll!=null)tabOffsets[tab]=settingsScroll.VerticalOffset;
             settingsScroll=null;
             settingsWindow=null;
+            settingsGlass=null;
             UpdateSettingsButton();
         };
         RefreshSettings();
@@ -100,6 +102,7 @@ partial class PanelWindow {
         settingsWindow.Topmost=Topmost;
         PositionSettings();
         settingsWindow.Content=SettingsFrame();
+        settingsGlass.Refresh();
         settingsScroll.ScrollToVerticalOffset(tabOffsets[tab]);
     }
     Border SettingsFrame(){
@@ -124,6 +127,7 @@ partial class PanelWindow {
         footer.Children.Add(Divider());
         var actions=new DockPanel{Margin=new Thickness(10,4,13,10)};
         var done=Btn(Text("Done",13,palette.OnFill,true),"Close settings",CloseSettings);
+        Explain(done,SettingDescription("Done"));
         ((TextBlock)done.Child).HorizontalAlignment=HorizontalAlignment.Center;
         done.Width=80;done.Height=31;done.CornerRadius=new CornerRadius(8);
         done.Background=Paint(palette.Fill);
@@ -135,6 +139,7 @@ partial class PanelWindow {
             int agent=opt.Agent;opt=new PanelOptions{Agent=agent};expanded=false;Change();
         },false);
         reset.HorizontalAlignment=HorizontalAlignment.Left;
+        Explain(reset,SettingDescription("Reset layout"));
         ((TextBlock)reset.Child).Foreground=Paint(Muted);
         actions.Children.Add(reset);footer.Children.Add(actions);
         DockPanel.SetDock(footer,Dock.Bottom);dock.Children.Add(footer);

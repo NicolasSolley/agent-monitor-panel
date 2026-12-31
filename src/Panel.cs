@@ -10,6 +10,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -124,9 +125,10 @@ partial class PanelWindow : Window {
                 opt.Observe(row);
                 string k=row.agent+row.id;
                 string old;bool known=prior.TryGetValue(k,out old);
-                if(!known || old!=row.state) {
+                string status=row.blocked?row.state+"@"+row.at.ToString("R",CultureInfo.InvariantCulture):row.state;
+                if(!known || old!=status) {
                     if(primed && (row.blocked || row.state=="yourTurn") && (known||MonitorData.Now-row.at<5))alert=true;
-                    prior[k]=row.state;
+                    prior[k]=status;
                     recent.Insert(0,row);
                 }
             }
@@ -140,18 +142,59 @@ partial class PanelWindow : Window {
         }finally{reading=false;}
     }
     void Save(){
-        try {Directory.CreateDirectory(data);File.WriteAllLines(P.Combine(data,"panel-position.txt"),new[]{((int)Left).ToString(),((int)Top).ToString()});}catch{}
+        try {
+            Directory.CreateDirectory(data);
+            File.WriteAllLines(P.Combine(data,"panel-position.txt"),new[]{
+                Left.ToString("R",CultureInfo.InvariantCulture),Top.ToString("R",CultureInfo.InvariantCulture)});
+        }catch{}
     }
     void Place() {
         var area=SystemParameters.WorkArea;Left=area.Right-Width-20;Top=area.Top+76;
         try{
             string[] pos=File.ReadAllLines(P.Combine(data,"panel-position.txt"));
-            int x=int.Parse(pos[0]),y=int.Parse(pos[1]);
-            if(x>=SystemParameters.VirtualScreenLeft && x+Width<=SystemParameters.VirtualScreenLeft+SystemParameters.VirtualScreenWidth &&
-              y>=SystemParameters.VirtualScreenTop && y+110<=SystemParameters.VirtualScreenTop+SystemParameters.VirtualScreenHeight){
+            double x=double.Parse(pos[0],CultureInfo.InvariantCulture),y=double.Parse(pos[1],CultureInfo.InvariantCulture);
+            // The panel may have grown since the position was saved. Clamp its full
+            // bounds once the HWND and the restored monitor's scale are available.
+            if(x>=SystemParameters.VirtualScreenLeft && x<SystemParameters.VirtualScreenLeft+SystemParameters.VirtualScreenWidth &&
+              y>=SystemParameters.VirtualScreenTop && y<SystemParameters.VirtualScreenTop+SystemParameters.VirtualScreenHeight){
                 Left=x; Top=y;
             }
         }catch{}
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct ScreenPoint { public int X,Y; }
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out ScreenPoint point);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(ScreenPoint point,uint flags);
+    IntPtr PanelMoveMessage(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam,ref bool handled){
+        const int WM_MOVING=0x0216,WM_DISPLAYCHANGE=0x007e,WM_SETTINGCHANGE=0x001a,SPI_SETWORKAREA=0x002f;
+        if(msg==WM_DISPLAYCHANGE || (msg==WM_SETTINGCHANGE && wParam==SPI_SETWORKAREA)){
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(KeepPanelOnScreen));
+        }
+        if(msg!=WM_MOVING || lParam==IntPtr.Zero)return IntPtr.Zero;
+        // Correct Windows' proposed rectangle during DragMove. Follow the pointer
+        // across monitors even when the panel is still entirely on the old one.
+        var monitor=GetCursorPos(out var point)?MonitorFromPoint(point,2):MonitorFromWindow(hwnd,2);
+        var info=new ScreenInfo{Size=Marshal.SizeOf<ScreenInfo>()};
+        if(!GetMonitorInfo(monitor,ref info))return IntPtr.Zero;
+        var move=Marshal.PtrToStructure<ScreenRect>(lParam);
+        var work=info.Work;
+        var rect=SettingsPlacement.Within(
+            new Rect(move.Left,move.Top,move.Right-move.Left,move.Bottom-move.Top),
+            new Rect(work.Left,work.Top,work.Right-work.Left,work.Bottom-work.Top));
+        move.Left=(int)rect.Left;move.Top=(int)rect.Top;
+        move.Right=(int)rect.Right;move.Bottom=(int)rect.Bottom;
+        Marshal.StructureToPtr(move,lParam,false);
+        handled=true;
+        return new IntPtr(1);
+    }
+    void KeepPanelOnScreen(){
+        if(!IsLoaded || resizeDrag!=null || WindowState!=WindowState.Normal)return;
+        var area=PanelWorkArea();
+        if(MaxWidth!=area.Width || MaxHeight!=area.Height)ApplyPanelSize(area);
+        var rect=SettingsPlacement.Within(new Rect(Left,Top,Width,ActualHeight),area);
+        if(Left!=rect.Left)Left=rect.Left;
+        if(Top!=rect.Top)Top=rect.Top;
+        PositionSettings();
     }
     void UpdatePin(){
         pin.ToolTip=Topmost?"Unpin window":"Keep on top";
@@ -173,6 +216,7 @@ partial class PanelWindow : Window {
     }
     void FitPanelContent(Rect area){
         MinWidth=Math.Min(SettingsPlacement.PanelMinWidth,area.Width);
+        MaxWidth=area.Width;
         bool screenChanged=MaxHeight!=area.Height;
         MaxHeight=area.Height;
         if(!IsLoaded || scroll==null || !scroll.IsLoaded)return;
@@ -273,6 +317,7 @@ partial class PanelWindow : Window {
         ResizeMode=ResizeMode.NoResize;WindowStyle=WindowStyle.None;
         ApplyPanelSize(SystemParameters.WorkArea);
         AllowsTransparency=true; Background=Brushes.Transparent;Topmost=opt.OnTop;ShowActivated=false;
+        panelGlass=new Glass(this);
         WindowStartupLocation=WindowStartupLocation.Manual;UseLayoutRounding=true;
         TextOptions.SetTextFormattingMode(this,TextFormattingMode.Display);
         Place();
@@ -282,20 +327,16 @@ partial class PanelWindow : Window {
            }
         }catch{}
         BuildView();
+        SourceInitialized+=(s,e)=>HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(PanelMoveMessage);
         LocationChanged+=(s,e)=>{
             var area=PanelWorkArea();
-            if(area.Height!=MaxHeight)FitPanelContent(area);
+            if(resizeDrag==null && (area.Height!=MaxHeight || area.Width!=MaxWidth))ApplyPanelSize(area);
             PositionSettings();
         };
-        SizeChanged+=(s,e)=>{
-            var a=PanelWorkArea();
-            if(resizeDrag==null && Left>=a.Left && Left<a.Right && Top>=a.Top && Top<a.Bottom && Top+ActualHeight>a.Bottom)
-                Top=Math.Max(a.Top,a.Bottom-ActualHeight);
-            PositionSettings();
-        };
+        SizeChanged+=(s,e)=>{if(resizeDrag==null)KeepPanelOnScreen();else PositionSettings();};
         var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(1000)};
         timer.Tick+=(s,e)=>Tick();
-        Loaded+=(s,e)=>{Tick();timer.Start();};
+        Loaded+=(s,e)=>{KeepPanelOnScreen();Tick();timer.Start();};
         PreviewKeyDown+=SettingsEscape;
         Closed+=(s,e)=>{timer.Stop();Save();};
     }
@@ -327,7 +368,7 @@ partial class PanelWindow : Window {
         container=new DockPanel();
         Title="Agent Monitor — "+(opt.Agent==2?"Both":opt.Agent==1?"Codex":"Claude");
         var head=new DockPanel{LastChildFill=true,Background=Brushes.Transparent,Margin=new Thickness(15,10,9,8)};
-        head.MouseLeftButtonDown+=(s,e)=>{if(e.LeftButton==MouseButtonState.Pressed){try{DragMove();Save();}catch(InvalidOperationException){}}};
+        head.MouseLeftButtonDown+=(s,e)=>{if(e.LeftButton==MouseButtonState.Pressed){try{DragMove();KeepPanelOnScreen();Save();}catch(InvalidOperationException){}}};
         var close=Btn(Symbol("M0,0 L10,10 M0,10 L10,0",Muted,1.45),"Close panel",()=>Close());
         Right(head,close);
         pinIcon=Symbol("M4,0 L13,0 13,2 11.5,2 11.5,7 14,9.5 14,10 3,10 3,9.5 5.5,7 5.5,2 4,2 Z M8.5,10 L8.5,15",Accent,1.28);
@@ -345,6 +386,7 @@ partial class PanelWindow : Window {
         var divider=Divider();DockPanel.SetDock(divider,Dock.Top);container.Children.Add(divider);
         container.Children.Add(scroll);
         Content=new Border{CornerRadius=new CornerRadius(16),BorderBrush=Paint(Outline),BorderThickness=new Thickness(1),Background=Paint(Backdrop),Child=ResizeFrame()};
+        panelGlass.Refresh();
         Render();
         if(offset>0)scroll.ScrollToVerticalOffset(offset);
         RefreshSettings();

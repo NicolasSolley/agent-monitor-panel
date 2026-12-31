@@ -9,6 +9,14 @@ internal static class SettingsPlacement {
         return Math.Max(min, Math.Min(value, max));
     }
 
+    // Use either native pixels or WPF units, never a mix of the two.
+    public static Rect Within(Rect panel, Rect area) {
+        double width = Math.Min(panel.Width, area.Width);
+        double height = Math.Min(panel.Height, area.Height);
+        return new Rect(Clamp(panel.Left, area.Left, area.Right - width),
+                        Clamp(panel.Top, area.Top, area.Bottom - height), width, height);
+    }
+
     // A negative direction pulls the near edge. The opposite edge stays anchored.
     public static Rect Resize(Rect start,Rect area,int x,int y,Vector delta,double minHeight=PanelMinHeight){
         double left=start.Left,right=start.Right,top=start.Top,bottom=start.Bottom;

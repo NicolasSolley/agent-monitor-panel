@@ -6,6 +6,6 @@
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/State.cs;../src/Widgets.cs;../src/DesktopUsage.cs;../src/SettingsPlacement.cs;../src/Json.cs" />
+    <Compile Include="../src/Prompts.cs;../src/CodexPrompts.cs;../src/State.cs;../src/Widgets.cs;../src/DesktopUsage.cs;../src/SettingsPlacement.cs;../src/Json.cs" />
   </ItemGroup>
 </Project>

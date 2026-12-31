@@ -20,19 +20,30 @@ partial class PanelWindow {
         if(s>=3600)return left.Hours+"h "+left.Minutes+"m";
         return Math.Ceiling(s/60)+"m";
     }
-    void SessionMetadata(DockPanel line,Row r){
-        Right(line,ClockText(r.at));
-        if(r.state=="unavailable")return;
-        var provider=Text(r.source,11,AgentColor(r.source),true);
-        provider.Margin=new Thickness(3,0,9,0);
-        Right(line,provider);
+    static TextBlock ProviderLabel(string name,string color,double size=14){
+        return Text(name,size,color,true);
+    }
+    FrameworkElement SessionStatus(Row r,bool compact){
+        double size=compact?14:16;
+        var group=new StackPanel{Orientation=Orientation.Horizontal};
+        var status=Text(r.label,size,Ink(r),true);
+        status.ToolTip=r.state=="yourTurn"?"Latest turn finished. No background tasks reported.":r.detail.Length>0?r.detail:r.label;
+        group.Children.Add(status);
+        if(r.state!="unavailable"){
+            group.Children.Add(new Ellipse{Width=3,Height=3,Fill=Paint(Muted),Margin=new Thickness(6,0,6,0),
+                VerticalAlignment=VerticalAlignment.Center});
+            group.Children.Add(ProviderLabel(r.source,AgentColor(r.source),size));
+        }
+        // Reserve the clock and action first. Scale only an overlong pair, as
+        // a unit, so neither the request nor the provider gets cut off.
+        return new Viewbox{Child=group,StretchDirection=StretchDirection.DownOnly,Stretch=Stretch.Uniform,
+            HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center,
+            Margin=new Thickness(0,0,6,0)};
     }
     Border Session(Row r,bool compact) {
         string name=opt.Titles&&r.title.Length>0?r.title:r.source;
         var wrap=new StackPanel();
         var chevron=Symbol("M0 0 L5 5 0 10",Muted,1.45);chevron.Margin=new Thickness(9,0,3,0);
-        var status=Text(r.label,compact?13:16,Ink(r),true);
-        status.ToolTip=r.state=="yourTurn"?"Latest turn finished. No background tasks reported.":r.detail.Length>0?r.detail:r.label;
         var line=new DockPanel {LastChildFill=true};
         if(r.state=="yourTurn"){
             var clear=Btn(Symbol("M0,0 L9,9 M0,9 L9,0",Muted,1.4),"Clear finished turn",()=>{
@@ -46,10 +57,11 @@ partial class PanelWindow {
             System.Windows.Automation.AutomationProperties.SetName(clear,"Clear finished turn for "+name);
             Right(line,clear);
         }else Right(line,chevron);
-        SessionMetadata(line,r);
-        line.Children.Add(StatusMark(r));
+        Right(line,ClockText(r.at));
+        LeftOf(line,StatusMark(r));
+        var status=SessionStatus(r,compact);
         if(compact&&opt.Titles&&opt.Agent!=2&&r.title.Length>0){
-            var desc=Text("  "+name,11.5,Muted,false);desc.Margin=new Thickness(0,0,6,0);
+            var desc=Text(name,11.5,Muted,false);desc.Margin=new Thickness(0,0,6,0);
             LeftOf(line,status);line.Children.Add(desc);
         } else line.Children.Add(status);
         wrap.Children.Add(line);
@@ -106,7 +118,7 @@ partial class PanelWindow {
         var top=new DockPanel{Margin=new Thickness(0,3,0,5)};
         if(at>0)Right(top,ClockText(at));
         top.Children.Add(new Ellipse{Width=7,Height=7,Fill=Paint(AgentColor(name)),Margin=new Thickness(0,0,7,0)});
-        top.Children.Add(Text(name,13,Fg,true));p.Children.Add(top);
+        top.Children.Add(ProviderLabel(name,Fg));p.Children.Add(top);
     }
     Grid Track(Meter m){
         const double h=7;
@@ -264,10 +276,10 @@ partial class PanelWindow {
         string key=String.Join("\t",rows.Select(r=>r.key))+"@"+Math.Floor(now/30)+"@"+recent.Count+
             "@"+String.Join(";",current.accounts.Select(a=>UsageKey(a,now)));
         if(last!=key){
-            bool attention=last!=null&&rows.Count>0&&rows[0].blocked && !last.Contains(rows[0].key);
+            bool attention=last!=null && rows.Any(row=>row.blocked && !last.Contains(row.key));
             last=key;list.Children.Clear();times.Clear();
             var sessions=new SessionLists(opt,rows);
-            var activity=recent.Where(r=>opt.ShowRow(r) && (!r.blocked || (!opt.Has(0) && !opt.Has(1)))).ToList();
+            var activity=recent.Where(r=>opt.ShowRow(r) && !r.blocked).ToList();
             foreach(int n in sessions.DisplayOrder(opt)){
                 // Observe the empty state to clear temporary folds before the next request.
                 bool folded=widgetFolds.IsFolded(n,opt,sessions);

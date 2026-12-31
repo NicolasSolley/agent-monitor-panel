@@ -1,0 +1,181 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Collections.Generic;
+using Obj=System.Collections.Generic.Dictionary<string,object>;
+
+internal partial class MonitorData {
+    // A turn can continue producing unrelated tool results while an async question is open.
+    // Keep only small, outstanding requests in memory, separately from the latest activity.
+    sealed class CodexPrompt {
+        public string call="",turn="";
+        public bool deferred,prose;
+        public Row row;
+    }
+
+    static IEnumerable<Obj> CodexEvents(string path,Run run,long end){
+        // Read each append once. Retain an incomplete last record for the next poll.
+        if(run.offset>=end)yield break;
+        using var stream=Open(path);
+        long start=Math.Max(run.offset,end-2*1024*1024);
+        bool cut=start>run.offset;
+        stream.Position=start;
+        byte[] data=new byte[end-start];
+        int count=stream.ReadAtLeast(data,data.Length,false);
+        for(int pos=0;pos<count;){
+            int next=Array.IndexOf(data,(byte)'\n',pos,count-pos);
+            int size=(next<0?count:next)-pos;
+            var e=cut||size<20||size>180000?null:CodexRecord(data.AsSpan(pos,size));
+            if(next<0&&e==null)break;
+            cut=false;
+            pos=next<0?count:next+1;
+            run.offset=start+pos;
+            if(e!=null)yield return e;
+        }
+    }
+    static Obj CodexRecord(ReadOnlySpan<byte> bytes){
+        if(bytes.IndexOf("\"event_msg\""u8)<0 && (bytes.IndexOf("\"response_item\""u8)<0 ||
+            (bytes.IndexOf("\"message\""u8)<0 && bytes.IndexOf("\"function_call_output\""u8)<0 &&
+             bytes.IndexOf("\"request_user_input\""u8)<0 && bytes.IndexOf("\"request_user_input_async\""u8)<0 &&
+             bytes.IndexOf("\"request_permissions\""u8)<0)))return null;
+        var e=PanelJson.Decode(Encoding.UTF8.GetString(bytes));
+        return Text(e,"type") is "event_msg" or "response_item"?e:null;
+    }
+
+    static Row CodexRow(string id,string state,double at,string preview=""){
+        return new Row{agent="codex",id=id,state=state,at=at,preview=preview};
+    }
+    static string CallId(Obj p){
+        foreach(var field in new[]{"call_id","request_id","approval_id","id"}){
+            string key=Text(p,field);
+            if(key.Length>0&&key.Length<=256)return key;
+        }
+        return "";
+    }
+    static void AskCodex(Run run,string id,Obj p,string kind,double at){
+        string state=kind switch{
+            "request_user_input" or "request_user_input_async" or "elicitation_request"=>"question",
+            "exec_approval_request" or "apply_patch_approval_request" or "request_permissions"=>"approval",
+            _=>null
+        };
+        if(state==null)return;
+        var args=Child(p,"arguments")??PanelJson.Decode(Text(p,"arguments"))??p;
+        string preview="";
+        if(args.TryGetValue("questions",out var q)&&q is object[] items && items.FirstOrDefault() is Obj first){
+            preview=Text(first,"title");
+            if(preview=="")preview=Text(first,"question");
+        }
+        if(preview=="")preview=Text(args,state=="approval"?"reason":"question");
+        string key=CallId(p);
+        bool deferred=kind=="request_user_input_async";
+        var prior=run.prompts.Find(x=>!x.prose && x.call==key && (key!=""||x.row.state==state));
+        if(prior!=null){
+            prior.deferred|=deferred;
+            if(prior.row.preview=="")prior.row.preview=Clean(preview);
+            return;
+        }
+        if(run.prompts.Count==32)run.prompts.RemoveAt(0);
+        run.prompts.Add(new CodexPrompt{call=key,turn=Text(p,"turn_id"),deferred=deferred,
+            row=CodexRow(id,state,at,Clean(preview))});
+        run.activity=CodexRow(id,"working",at);
+    }
+    static string CodexText(Obj p){
+        if(p!=null&&p.TryGetValue("content",out var content)&&content is object[] parts)
+            return String.Join("\n",parts.OfType<Obj>().Select(x=>Text(x,"text")));
+        string message=Text(p,"message");
+        return message!=""?message:Text(p,"text");
+    }
+    static object[] JsonArray(string text){
+        if(PanelJson.Decode("{\"a\":"+text+"}") is Obj o&&o.TryGetValue("a",out var value)&&value is object[] a)return a;
+        return Array.Empty<object>();
+    }
+    static void CodexInput(Run run,string id,string message,double at){
+        const string open="<send_user_message_question_reply>",close="</send_user_message_question_reply>";
+        message=message.Trim();
+        if(message.StartsWith(open,StringComparison.Ordinal)){
+            if(!message.EndsWith(close,StringComparison.Ordinal))return;
+            int removed=0;
+            foreach(var reply in JsonArray(message[open.Length..^close.Length]).OfType<Obj>()){
+                // questionItemId encodes the tool, its exact call ID, and a question index.
+                var fields=JsonArray(Text(reply,"questionItemId"));
+                if(fields.Length>=2 && fields[1] is string call && call!="")
+                    removed+=run.prompts.RemoveAll(x=>x.call==call&&x.row.state=="question");
+            }
+            if(removed==0)return;
+        }else{
+            // Codex also uses user-role messages to deliver environment and subagent context.
+            if(message.StartsWith("<",StringComparison.Ordinal))return;
+            run.prompts.Clear();
+        }
+        run.activity=CodexRow(id,"working",at);
+    }
+    static void CodexFinal(Run run,string id,string message,double at){
+        string question=QuestionPreview(message);
+        if(question=="" || run.prompts.Any(x=>x.row.preview==question))return;
+        run.prompts.RemoveAll(x=>x.prose);
+        if(run.prompts.Count<32)run.prompts.Add(new CodexPrompt{prose=true,deferred=true,
+            row=CodexRow(id,"question",at,question)});
+    }
+    static void CodexResponse(Run run,string id,Obj p,string kind,double at){
+        if(kind=="function_call")AskCodex(run,id,p,Text(p,"name"),at);
+        else if(kind=="function_call_output"){
+            // An async output acknowledges delivery, not a decision from the user.
+            string key=CallId(p);
+            if(key!=""&&run.prompts.RemoveAll(x=>!x.deferred&&x.call==key)>0)
+                run.activity=CodexRow(id,"working",at);
+        }else if(kind=="message"){
+            if(Text(p,"role")=="user"){
+                string message=CodexText(p);
+                if(!String.IsNullOrWhiteSpace(message))CodexInput(run,id,message,at);
+            }
+            else if(Text(p,"role")=="assistant"&&Text(p,"phase")=="final_answer")
+                CodexFinal(run,id,CodexText(p),at);
+        }
+    }
+    static void CodexEvent(Run run,string id,Obj p,string kind,double at){
+        string call=CallId(p),turn=Text(p,"turn_id");
+        switch(kind){
+            case "user_message":
+                CodexInput(run,id,CodexText(p),at);break;
+            case "agent_message":
+                if(Text(p,"phase")=="final_answer")CodexFinal(run,id,CodexText(p),at);
+                break;
+            case "item_completed":case "raw_response_completed":
+                var item=Child(p,"item");
+                if(Text(item,"type")=="UserMessage"){
+                    string message=CodexText(item);
+                    if(!String.IsNullOrWhiteSpace(message))CodexInput(run,id,message,at);
+                    break;
+                }
+                if(Text(item,"type")=="AgentMessage" && Text(item,"phase")=="final_answer"){
+                    CodexFinal(run,id,CodexText(item),at);
+                    break;
+                }
+                // A long turn's start can already be outside the bounded read.
+                if(run.activity==null || run.activity.state=="working" ||
+                    run.activity.state=="yourTurn"&&at-run.activity.at>4)run.activity=CodexRow(id,"working",at);
+                break;
+            case "exec_command_begin":case "exec_command_end":case "patch_apply_begin":case "patch_apply_end":
+            case "request_permissions_response":case "request_user_input_response":case "user_input_response":
+            case "exec_approval_response":case "apply_patch_approval_response":case "elicitation_response":
+            case "request_canceled":case "request_cancelled":
+                if(call!="")run.prompts.RemoveAll(x=>x.call==call);
+                run.activity=CodexRow(id,"working",at);
+                break;
+            case "task_started":case "turn_started":
+                run.activity=CodexRow(id,"working",at);break;
+            case "task_complete":case "turn_complete":
+                run.prompts.RemoveAll(x=>!x.deferred && (turn==""||x.turn==""||x.turn==turn));
+                run.activity=CodexRow(id,"yourTurn",at);
+                CodexFinal(run,id,Text(p,"last_agent_message"),at);
+                break;
+            case "turn_aborted":case "task_aborted":case "turn_cancelled":case "turn_canceled":
+                run.prompts.RemoveAll(x=>turn==""||x.turn==""||x.turn==turn);
+                run.activity=CodexRow(id,"interrupted",at);break;
+            case "error":
+                run.activity=CodexRow(id,"error",at);break;
+            default:AskCodex(run,id,p,kind,at);break;
+        }
+    }
+}
