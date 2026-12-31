@@ -4,13 +4,13 @@ Keep Claude Code and Codex in view while their windows are minimized. Pin a smal
 
 **Windows 10 (2004 or later) and 11 · x64 · .NET 10 · WPF · MIT**
 
-[Get started](#get-started) · [Sessions](#sessions-and-requests) · [Usage](#usage-limits) · [Customize](#customize-the-panel) · [Build](#build-and-test)
+[Get started](#get-started) · [Sessions](#sessions-and-requests) · [Widgets](#widgets) · [Usage](#usage-limits) · [Customize](#customize-the-panel) · [Build](#build-and-test)
 
-| Sessions, requests and limits | Usage history, tokens and activity |
-| :---: | :---: |
-| ![The pinned panel with an open question, approval, working and finished sessions, counts and usage](docs/tracking.png) | ![The panel showing Claude output tokens, Codex usage history, token counts and recent activity](docs/activity.png) |
+![Two dark glass panels on Windows. List shows active Codex and Claude tasks with titles. Compact shows the same tasks and a pending approval above both providers’ usage limits.](docs/desktop.png)
 
-*Captured from the running Windows app in dark mode with sample sessions and usage data.*
+**List** (left) keeps task names visible. **Compact** (right) fits a pending approval and both working sessions into the same space. Switch layouts in **Settings → Display → Session layout**.
+
+*Screenshots show the running Windows app with sample sessions and usage data.*
 
 ## Get started
 
@@ -33,6 +33,14 @@ A background job can keep running while you decide. The panel tracks outstanding
 | :---: | :---: |
 | ![List with an approval, a plan review, a question and two sessions](docs/sessions.png) | ![Compact rows for input, approval, questions, plan review, an error, working, done and paused](docs/compact.png) |
 
+**Working** continues while known background tasks are running, even if an agent has already replied. **Done** means the latest turn finished with no known background tasks. Click **×** on a Done card to clear that turn without closing the conversation. New activity brings the session back automatically.
+
+## Widgets
+
+| Cards, requests, counts and limits | Usage history, tokens and activity |
+| :---: | :---: |
+| ![Cards layout with a question, an approval, working and finished sessions, status counts and usage limits](docs/tracking.png) | ![The panel showing Claude output tokens, Codex usage history, token counts and recent activity](docs/activity.png) |
+
 | Widget | What you can see |
 | --- | --- |
 | Sessions | The latest state of each session, its provider and the age of the last event. |
@@ -42,8 +50,6 @@ A background job can keep running while you decide. The panel tracks outstanding
 | Usage history | A 24-hour usage chart when readings are available, or recent Claude output token samples. |
 | Token usage | Input including cached tokens and output for the latest reported sample. |
 | Recent activity | The last five status changes since launch. The same session can appear more than once. Pending requests stay in Waiting. |
-
-**Working** continues while known background tasks are running, even if an agent has already replied. **Done** means the latest turn finished with no known background tasks. Click **×** on a Done card to clear that turn without closing the conversation. New activity brings the session back automatically.
 
 <details>
 <summary>How fresh is the status?</summary>
@@ -76,7 +82,9 @@ Claude Desktop readings depend on English accessibility labels and can be disabl
 
 Click the gear to open Settings beside the panel. Hover over a setting or widget name for a short explanation. Drag the heading to move the panel. It stays inside the available work area and can sit flush against a corner. Move your pointer to another monitor to take the panel there. Click the pin to keep both windows on top and drag an edge or corner to resize. The panel grows vertically to fit new content and scrolls if it reaches the available screen height. Double-click an edge or corner to restore the starting size.
 
-![Widgets settings beside the pinned panel, with a question, two active sessions and plan limits](docs/preview.png)
+![Widgets settings beside a borderless glass panel with a question, an approval, active and finished sessions and plan limits](docs/preview.png)
+
+**To match the opening screenshot**, select **Both** in Agents. In Widgets, arrange **Waiting on you**, **Sessions** and **Usage limits** in that order. Set **Waiting on you** to **Hide** when empty. In Display, choose **Dark**, **Square** and **Detailed** gauges. Turn on **Hide window borders** and **Frosted glass**.
 
 - **Widgets** — Add a widget below the active list, drag its entire row to reorder it, or click **×** to remove it. You can also focus a row and press Up or Down. Press Esc to cancel a drag.
 - **When empty** — Choose Show or Collapse for Sessions and Waiting on you. Choose Hide to remove Waiting on you completely until a request arrives. Click any widget heading to fold it manually.
