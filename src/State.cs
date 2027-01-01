@@ -57,7 +57,7 @@ internal partial class MonitorData {
         public Row data;
         public readonly Dictionary<string,Row> prompts=new Dictionary<string,Row>();
         public double searched,lastJobNotice;
-        public bool manuallyStopped;
+        public bool manuallyStopped,hasCurrentEvent;
         public readonly Dictionary<string,double> jobs=new Dictionary<string,double>();
     }
     // Resolve each provider in the caller's Windows profile. An unsupported
@@ -172,7 +172,7 @@ internal partial class MonitorData {
            default:return tool.StartsWith("mcp__")?"Using a connected tool":"Using a tool";
         }
     }
-    // Task IDs are scoped to one session. Only structured launch records and
+    // Task IDs are scoped to one session. Only structured tool results and
     // queued completion notices change the set, never text in an assistant reply.
     static bool JobNotice(Obj e,Tail tail) {
         if(Text(e,"type")!="queue-operation" || Text(e,"operation")!="enqueue")return false;
@@ -195,6 +195,20 @@ internal partial class MonitorData {
                 terminal.Groups[1].Value is "killed" or "stopped" or "cancelled" or "canceled" or "terminated";
         }
         return true;
+    }
+    // When Claude calls TaskStop itself, the successful tool result may be
+    // the only termination record. Retire that worker without ending Claude's
+    // foreground turn or waiting for a separate queue notification.
+    static void TrackTaskStop(Tail tail,Obj e,Obj result) {
+        string job=Text(result,"task_id");
+        if(!tail.jobs.TryGetValue(job,out var launch) || Text(result,"task_type")=="" ||
+            Seconds(Text(e,"timestamp"))<launch)return;
+        var message=Child(e,"message");
+        if(message?.GetValueOrDefault("content") is not object[] blocks || blocks is not [Obj block] ||
+           Text(block,"type")!="tool_result" || Text(block,"tool_use_id")=="" || Text(block,"is_error")=="True")return;
+        string receipt=Text(result,"message"),expected="Successfully stopped task: "+job;
+        if(receipt==expected || receipt.StartsWith(expected+" (",StringComparison.Ordinal))
+            tail.jobs.Remove(job);
     }
     static void TrackUpdates(FileStream f,string id,Tail t) {
         long end=f.Length;
@@ -223,6 +237,7 @@ internal partial class MonitorData {
             string line=Encoding.UTF8.GetString(data,pos,length);
             if(!line.Contains("\"backgroundTaskId\"") && !line.Contains("async_launched") && !line.Contains("\"taskId\"") &&
                !line.Contains("\"queue-operation\"") && !line.Contains("\"end_turn\"") &&
+               !(t.jobs.Count>0 && line.Contains("\"task_id\"")) &&
                !line.Contains("\"stop_sequence\"") && !line.Contains("\"AskUserQuestion\"") &&
                !line.Contains("\"ExitPlanMode\"") && !(t.prompts.Count>0 && line.Contains("\"user\"")))continue;
             var e=PanelJson.Decode(line);
@@ -231,6 +246,7 @@ internal partial class MonitorData {
             if(JobNotice(e,t))continue;
             if(Text(e,"type")!="user")continue;
             var result=Child(e,"toolUseResult");
+            if(result?.ContainsKey("task_id")==true)TrackTaskStop(t,e,result);
             string job=Text(result,"backgroundTaskId");
             if(job=="" && Text(result,"status")=="async_launched")job=Text(result,"agentId");
             // Desktop's Monitor tool returns a different shape from a shell job.
@@ -328,6 +344,9 @@ internal partial class MonitorData {
                     TrackUpdates(file,id,t);
                     Sample sample;
                     var found=LastEvent(file,id,out sample);
+                    // A large append can push the last identifiable event out
+                    // of view. A cached answer alone cannot prove inactivity.
+                    t.hasCurrentEvent=found!=null;
                     if(sample!=null && (claudeSample==null || sample.at>claudeSample.at))claudeSample=sample;
                     if(found!=null || info.Length<t.len)t.data=found;
                 }
@@ -337,10 +356,11 @@ internal partial class MonitorData {
         }catch(IOException){}catch(UnauthorizedAccessException){}
         return null;
     }
-    public List<Row> Poll() {
+    const double ClaudeIdleSeconds=5*60;
+    public List<Row> Poll()=>Poll(Now);
+    internal List<Row> Poll(double now) {
         var live=new Dictionary<string,Row>();
         var hooks=new Dictionary<string,Row>();
-        double now=Now;
         if(DefaultClaudeHome)foreach(string dir in dirs) foreach(string file in Files(dir,"claude-*.json")) {
             var o=Read(file); string id=Text(o,"sessionId");
             if(Text(o,"agent")!="claude"||!Valid(id))continue;
@@ -355,10 +375,11 @@ internal partial class MonitorData {
             int pid=(int)Num(o,"pid");
             if(!fixture && !Alive(pid))continue;
             var name=Clean(Text(o,"name"));
-            double prompted=Num(o,"promptedAt")/1000;
+            double prompted=Num(o,"promptedAt")/1000,statusAt=Num(o,"statusUpdatedAt")/1000;
+            string status=Text(o,"status");
             var r=new Row {id=id,pid=pid,host=Text(o,"hostSessionId"),title=name!=""?name:Project(o),
-                at=Math.Max(Num(o,"statusUpdatedAt")/1000,prompted),state=FallbackState(Text(o,"status"))};
-            if(prompted>Num(o,"statusUpdatedAt")/1000 && !r.blocked)r.state="working";
+                at=Math.Max(statusAt,prompted),state=FallbackState(status)};
+            if(prompted>statusAt && !r.blocked)r.state="working";
             Row h;
             var last=Transcript(id,now);
             if(last!=null && last.at>=prompted && (last.at>=r.at || r.state=="idle" && (last.state=="yourTurn" || last.at>=r.at-1) ||
@@ -394,6 +415,16 @@ internal partial class MonitorData {
             if(active>0 && !r.blocked && r.state!="interrupted") {
                 r.state="working";r.preview="";
                 r.detail=active+(active==1?" background task running":" background tasks running");
+            }
+            // The Stop hook can stay Working, or a completed worker can queue
+            // a follow-up that never starts. Require a finished turn AND an
+            // explicit idle report. Silence alone cannot end a tool or monitor.
+            if(r.state=="working" && tail.jobs.Count==0 && tail.hasCurrentEvent && last?.state=="yourTurn" &&
+               last.at>=prompted && status.Equals("idle",StringComparison.OrdinalIgnoreCase) &&
+               statusAt>0 && statusAt>=prompted && statusAt>=last.at-1.5 &&
+               (h?.state!="working" || h.at<=last.at) &&
+               now-Math.Max(statusAt,r.at)>=ClaudeIdleSeconds) {
+                r.state="yourTurn";r.detail="";r.preview="";
             }
             // Don't fire a completion sound between an end_turn and the Stop
             // hook or metadata for the continuation of the same job.

@@ -71,7 +71,9 @@ Both readers prioritize explicit requests from the agent. They also check the en
 
 An optional question can trigger an alert. A prompt that appears only on screen can be missed if the app exposes no event or message. Always review and answer requests in the original app.
 
-**Done** means the latest turn finished with no known background jobs. Finished Codex and hook-only records age out after six hours. A live Claude Desktop session can remain visible longer.
+**Done** means the latest turn finished with no known background jobs. If an old signal still says **Working**, the panel checks again after five minutes without activity. It marks the turn done only when Claude Desktop reports idle, the reply is complete and no worker or request is pending.
+
+Finished Codex and hook-only records age out after six hours. A live Claude Desktop session can remain visible longer.
 
 </details>
 

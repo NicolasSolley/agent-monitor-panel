@@ -933,6 +933,111 @@ internal static class ProfileSmoke {
         Check(Get().state == "yourTurn", "Manually stopping the last shell command also restores Done");
     }
 
+    static void CheckTaskStopResults(string home) {
+        string local = Path.Combine(home, "local");
+        string root = Path.Combine(home, ".claude");
+        string log = Claude(root, "Shell tasks");
+        var reader = new MonitorData(home, local, true);
+        Row Get() => reader.Fetch(0).rows.Single();
+        void Result(int t, object toolUseResult, bool failed = false) {
+            Append(log, new {
+                sessionId = ThreadId, timestamp = Start.AddSeconds(t).ToString("o"), type = "user", toolUseResult,
+                message = new { role = "user", content = new[] { new { type = "tool_result", tool_use_id = "tool_" + t, is_error = failed } } }
+            });
+        }
+        void Stop(int t, string task_id, string message, bool failed = false) =>
+            Result(t, new { task_id, task_type = "local_bash", message, command = "example" }, failed);
+
+        // TaskStop can report success directly without a queued completion notice.
+        Result(1, new { backgroundTaskId = "job_a" });
+        Result(2, new { backgroundTaskId = "job_b" });
+        Check(Get().detail.Contains("2 background"), "Both shell tasks are running before TaskStop");
+        Stop(3, "job_a", "Failed to stop task: job_a", true);
+        Stop(4, "job_b", "Task job_b is still running");
+        Check(Get().detail.Contains("2 background"), "Failed stops and ordinary task references leave jobs running");
+        Stop(4, "job_b", "Successfully stopped task: job_b (example)", true);
+        Stop(4, "job_a", "Successfully stopped task: job_a2 (example)");
+        Stop(1, "job_b", "Successfully stopped task: job_b (example)");
+        Check(Get().detail.Contains("2 background"), "Error flags, mismatched IDs and stale results cannot retire a worker");
+        Stop(5, "job_a", "Successfully stopped task: job_a (example)");
+        Check(Get().detail.Contains("1 background"), "A successful TaskStop retires only its own job");
+        EndTurn(log, 6);
+        Check(Get().state == "working", "Finishing a reply with one remaining worker keeps the session working");
+        Stop(7, "job_b", "Successfully stopped task: job_b (example)");
+        var row = Get();
+        Check(row.state == "working" && row.detail == "", "The last TaskStop leaves the foreground turn working");
+        EndTurn(log, 8);
+        Hook(local, "yourTurn", 9);
+        Put(Path.Combine(root, "sessions", "42.json"), new {
+            sessionId = ThreadId, entrypoint = "claude-desktop", kind = "interactive",
+            status = "idle", statusUpdatedAt = (Epoch + 10) * 1000
+        });
+        Check(Get().state == "yourTurn", "An answer after both TaskStop results shows Done");
+        reader = new MonitorData(home, local, true);
+        Check(Get().state == "yourTurn", "Restarting the panel does not revive stopped shell tasks");
+    }
+
+    static void CheckClaudeIdle(string home) {
+        string local = Path.Combine(home, "local"), root = Path.Combine(home, ".claude");
+        string log = Claude(root, "Idle check");
+        var reader = new MonitorData(home, local, true);
+        Row At(int t) => reader.Poll(Epoch + t).Single();
+        void Report(string status, int t, int prompt = 1) {
+            Put(Path.Combine(root, "sessions", "42.json"), new {
+                sessionId = ThreadId, entrypoint = "claude-desktop", kind = "interactive",
+                status, statusUpdatedAt = t == 0 ? 0 : (Epoch + t) * 1000, promptedAt = (Epoch + prompt) * 1000
+            });
+        }
+        void Summary(int t) {
+            Hook(local, "working", t);
+            Append(log, new {
+                sessionId = ThreadId, type = "system", subtype = "stop_hook_summary",
+                timestamp = Start.AddSeconds(t).AddMilliseconds(25).ToString("o")
+            });
+        }
+
+        Summary(10);
+        Report("idle", 11);
+        Check(At(310).state == "working", "A stale Stop hook gets five quiet minutes from the latest status");
+        var done = At(312);
+        Check(done.state == "yourTurn" && At(600).at == done.at,
+              "An idle completed turn recovers from a stale hook with a stable completion time");
+        reader = new MonitorData(home, local, true);
+        Check(At(601).state == "yourTurn", "An idle completed turn survives a restart");
+        Report("idle", 602, 602);
+        Check(At(950).state != "yourTurn", "An old final answer cannot complete a new prompt");
+        Report("busy", 9);
+        Check(At(950).state == "working", "A busy desktop never qualifies for idle recovery");
+        Report("unknown", 12);
+        Check(At(950).state == "working", "An unrecognized status is not an idle report");
+        Report("idle", 0);
+        Check(At(950).state == "working", "An undated idle status cannot resolve a stale hook");
+        Hook(local, "working", 13);
+        Report("idle", 14);
+        Check(At(950).state == "working", "A later working hook is evidence of new activity");
+        Hook(local, "approval", 15);
+        Check(At(950).state == "approval", "Quiet time cannot dismiss an approval");
+        Hook(local, "question", 16);
+        Check(At(950).state == "question", "Quiet time cannot dismiss an unanswered question");
+
+        Append(log, new { sessionId = ThreadId, type = "user", timestamp = Start.AddSeconds(20).ToString("o"),
+            toolUseResult = new { backgroundTaskId = "quiet_job" } });
+        Summary(21);
+        Report("idle", 22);
+        Check(At(1000).detail.Contains("1 background"), "A quiet worker can run for longer than the idle grace period");
+        CompleteJob(log, "quiet_job", 1001);
+        Check(At(1300).state == "working" && At(1302).state == "yourTurn",
+              "The last worker completion restarts the five-minute wait for a follow-up");
+        Append(log, new { sessionId = ThreadId, type = "call-started", timestamp = Start.AddSeconds(1303).ToString("o") });
+        Check(At(1304).state == "working" && At(1800).state == "working",
+              "A new foreground tool wakes the session and can run silently");
+        Summary(1801);
+        Report("idle", 1802);
+        Check(At(1803).state == "working", "A subsequent stop starts a new grace period");
+        Append(log, new { sessionId = ThreadId, type = "attachment", data = new string('a', 800 * 1024) });
+        Check(At(2200).state == "working", "A cached reply outside the latest transcript window cannot prove inactivity");
+    }
+
     static void Run(string root) {
         string one = Path.Combine(root, "First profile");
         string two = Path.Combine(root, "Other \u03a9 profile");
@@ -1101,6 +1206,8 @@ internal static class ProfileSmoke {
         CheckBackground(Path.Combine(root, "Missing job history"), 0);
         CheckBackground(Path.Combine(root, "Approval during job"), 1);
         CheckManualStop(Path.Combine(root, "Manual monitor stops"));
+        CheckTaskStopResults(Path.Combine(root, "TaskStop results"));
+        CheckClaudeIdle(Path.Combine(root, "Claude inactivity"));
     }
 
     [STAThread]
