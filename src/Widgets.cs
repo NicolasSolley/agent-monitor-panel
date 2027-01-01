@@ -34,6 +34,9 @@ internal class PanelOptions {
     public bool OnTop=true, Titles=true, Details=true, Finished=true, Preview=false, Sounds=false;
     // Only the provider, session ID and completion timestamp belong in preferences.
     public Dictionary<string,double> Dismissed=new Dictionary<string,double>();
+    // Store only an opaque per-question identifier and its timestamp. Replace
+    // this dictionary on write so an in-flight background poll has a stable view.
+    public Dictionary<string,double> HiddenQuestions=new();
     const int MaxDismissals=256;
     const double TimestampTolerance=0.0005; // Half a millisecond for rounded Unix timestamps.
     public List<int> Order=new List<int>{0}, Folded=new List<int>(), AutoCollapse=new List<int>{1};
@@ -44,6 +47,20 @@ internal class PanelOptions {
     static string SessionKey(Row row){return row.agent+":"+row.id;}
     static bool ValidKey(string key){return Regex.IsMatch(key,@"\A(?:claude|codex):[a-zA-Z0-9_-]{1,128}\z");}
     static bool ValidTime(double at){return at>0&&double.IsFinite(at);}
+    static bool ValidQuestionKey(string key)=>key is {Length:64} && key.All(Char.IsAsciiHexDigit);
+    public bool DismissQuestion(Row row){
+        if(row==null || !row.canDismissQuestion || !ValidQuestionKey(row.questionKey) ||
+           !ValidTime(row.at) || HiddenQuestions.ContainsKey(row.questionKey))return false;
+        var hidden=RecentQuestions(HiddenQuestions,MaxDismissals-1);
+        hidden[row.questionKey]=row.at;
+        HiddenQuestions=hidden;
+        return true;
+    }
+    static Dictionary<string,double> RecentQuestions(Dictionary<string,double> saved,int limit){
+        double cutoff=MonitorData.Now-86400;
+        return (saved??new()).Where(p=>ValidQuestionKey(p.Key)&&ValidTime(p.Value)&&p.Value>cutoff)
+            .OrderByDescending(p=>p.Value).Take(limit).ToDictionary(p=>p.Key,p=>p.Value);
+    }
     public bool DismissDone(Row row){
         if(row==null||row.state!="yourTurn"||!ValidTime(row.at))return false;
         string key=SessionKey(row);
@@ -97,6 +114,7 @@ internal class PanelOptions {
         Rows=Range(Rows,3);Style=Range(Style,2);
         Dismissed=(Dismissed??new Dictionary<string,double>()).Where(p=>ValidKey(p.Key)&&ValidTime(p.Value))
             .OrderByDescending(p=>p.Value).Take(MaxDismissals).ToDictionary(p=>p.Key,p=>p.Value);
+        HiddenQuestions=RecentQuestions(HiddenQuestions,MaxDismissals);
         Limits=Limits==2?2:1; // Old Bars preferences now use adaptive Detailed gauges.
         Order=(Order??new List<int>()).Where(x=>x>=0&&x<Names.Length).Distinct().ToList();
         if(Order.Count==0)Order.Add(0);
@@ -131,7 +149,7 @@ internal enum TabStatus { Idle, Working, Done, NeedsYou }
 // transitions matter here, never the redraws for timers, tool logs or meters.
 internal sealed class PanelFold {
     public const long ShowMilliseconds=10000;
-    Dictionary<(string agent,string id),(string state,double at)> previous=new(),next=new();
+    Dictionary<(string agent,string id),(string state,double at,string questionKey)> previous=new(),next=new();
     int agent=-1;
     bool automatic,manualOpen,manualClosed;
     long showUntil;
@@ -160,7 +178,7 @@ internal sealed class PanelFold {
             allDone&=row.state=="yourTurn";
             var key=(row.agent,row.id);
             // Consecutive questions and short turns can share a state across polls.
-            var status=(row.state,pending || row.state=="yourTurn"?row.at:0);
+            var status=(row.state,pending || row.state=="yourTurn"?row.at:0,row.questionKey);
             if(!baseline && (!previous.TryGetValue(key,out var old) || old!=status))changed=true;
             next[key]=status;
         }
@@ -207,7 +225,7 @@ internal sealed class WidgetFolds {
             return options.Folded.Contains(n);
         }
         bool empty=(n==0?lists.Sessions:lists.Waiting).Count==0;
-        var current=new HashSet<string>(lists.Waiting.Select(r=>String.Join("\n",r.agent,r.id,r.state,r.at.ToString("R",CultureInfo.InvariantCulture))));
+        var current=new HashSet<string>(lists.Waiting.Select(r=>String.Join("\n",r.agent,r.id,r.state,r.questionKey,r.at.ToString("R",CultureInfo.InvariantCulture))));
         HashSet<string> previous;
         if(requests.TryGetValue(n,out previous)&&!current.IsSubsetOf(previous))temporary.Remove(n);
         requests[n]=current;
@@ -322,7 +340,19 @@ internal partial class MonitorData {
         public Row activity;
         public readonly ReviewHistory reviews=new();
         public readonly List<CodexPrompt> prompts=new List<CodexPrompt>();
-        public Row current=>prompts.Count==0?activity:(prompts.Find(x=>!x.prose)??prompts[0]).row;
+        public Row Current(IReadOnlyDictionary<string,double> hidden=null){
+            // Keep the source queue intact. Hiding one question must expose
+            // the next live request or the real state of this same session.
+            Row blocking=null,question=null,inferred=null;
+            foreach(var p in prompts){
+                if(p.row.canDismissQuestion && hidden?.ContainsKey(p.row.questionKey)==true)continue;
+                if(p.row.state=="approval")return p.row;
+                if(p.prose)inferred??=p.row;
+                else if(p.deferred)question??=p.row;
+                else blocking??=p.row;
+            }
+            return blocking??question??inferred??activity;
+        }
         public bool background;
         public long length,write,offset;
         public Sample tokens;
@@ -377,7 +407,7 @@ internal partial class MonitorData {
         // Workers report the same plan limits, but must not crowd out visible sessions.
         recentFiles=rollouts.GroupBy(x=>x.Value.background)
             .SelectMany(group=>group.OrderByDescending(x=>x.Value.activity).Take(32).Select(x=>x.Key))
-            .Concat(runs.Where(x=>rollouts.ContainsKey(x.Key) && x.Value.current is Row r && now-r.at<(r.blocked?86400:21600)).Select(x=>x.Key))
+            .Concat(runs.Where(x=>rollouts.ContainsKey(x.Key) && x.Value.Current() is Row r && now-r.at<(r.blocked?86400:21600)).Select(x=>x.Key))
             .Distinct().ToArray();
         foreach(var path in runs.Keys.Except(recentFiles).ToArray())runs.Remove(path);
         titles.Clear();
@@ -418,7 +448,7 @@ internal partial class MonitorData {
         run.length=fi.Length;run.write=fi.LastWriteTimeUtc.Ticks;
         runs[path]=run;return run;
     }
-    void Codex(Board b,Account account,double now) {
+    void Codex(Board b,Account account,double now,IReadOnlyDictionary<string,double> hiddenQuestions) {
         var byId=new Dictionary<string,Row>();
         var foreground=new Dictionary<string,ReviewHistory>();
         Discover(now);
@@ -434,8 +464,9 @@ internal partial class MonitorData {
             foreground[id]=r.reviews;
             if(r.tokens!=null && (account.tokens==null || r.tokens.at>account.tokens.at))account.tokens=r.tokens;
             r.prompts.RemoveAll(x=>now-x.row.at>=86400);
-            if(r.current!=null && now-r.current.at<(r.current.blocked?86400:r.current.state=="working"?14400:21600)){
-                var row=r.current;row.title=titles.ContainsKey(id)?titles[id]:"Codex session";
+            var row=r.Current(hiddenQuestions);
+            if(row!=null && now-row.at<(row.blocked?86400:row.state=="working"?14400:21600)){
+                row.title=titles.ContainsKey(id)?titles[id]:"Codex session";
                 byId[id]=row;
             }
         }
@@ -459,7 +490,7 @@ internal partial class MonitorData {
         DesktopReviews(byId,foreground,now);
         b.rows.AddRange(byId.Values);
     }
-    public Board Fetch(int selected) {
+    public Board Fetch(int selected,IReadOnlyDictionary<string,double> hiddenQuestions=null) {
         var b=new Board();var now=Now;
         if(selected!=1){
             b.rows.AddRange(Poll());
@@ -471,7 +502,7 @@ internal partial class MonitorData {
         }
         if(selected!=0){
             var acc=new Account{name="Codex"};
-            Codex(b,acc,now);b.accounts.Add(acc);
+            Codex(b,acc,now,hiddenQuestions);b.accounts.Add(acc);
         }
         var root=Path.Combine(local,"AgentMonitor");
         var snapshot=Read(Path.Combine(root,"snapshot.json"));

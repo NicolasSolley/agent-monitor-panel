@@ -46,8 +46,15 @@ partial class PanelWindow {
         var wrap=new StackPanel();
         var chevron=Symbol("M0 0 L5 5 0 10",Muted,1.45);chevron.Margin=new Thickness(9,0,3,0);
         var line=new DockPanel {LastChildFill=true};
-        if(r.state=="yourTurn"){
-            var clear=PanelButton(Symbol("M0,0 L9,9 M0,9 L9,0",Muted,1.4),"Clear finished turn",()=>{
+        if(r.state=="yourTurn" || r.canDismissQuestion){
+            string action=r.canDismissQuestion?"Dismiss question in panel":"Clear finished turn";
+            var clear=PanelButton(Symbol("M0,0 L9,9 M0,9 L9,0",Muted,1.4),action,()=>{
+                if(r.canDismissQuestion){
+                    if(!opt.DismissQuestion(r))return;
+                    SavePreferences();
+                    Tick();
+                    return;
+                }
                 if(!opt.DismissDone(r))return;
                 recent.RemoveAll(item=>item.agent==r.agent && item.id==r.id && item.state=="yourTurn" && item.at<=r.at);
                 SavePreferences();
@@ -55,7 +62,9 @@ partial class PanelWindow {
                 Render();
             });
             clear.Margin=new Thickness(3,-3,-4,-3);
-            System.Windows.Automation.AutomationProperties.SetName(clear,"Clear finished turn for "+name);
+            System.Windows.Automation.AutomationProperties.SetName(clear,action+" for "+name);
+            if(r.canDismissQuestion)System.Windows.Automation.AutomationProperties.SetHelpText(clear,
+                "Hide this question in Agent Monitor without sending a reply to Codex.");
             Right(line,clear);
         }else Right(line,chevron);
         if(recentActivity || opt.ShowActivityAge)Right(line,ClockText(r.at));

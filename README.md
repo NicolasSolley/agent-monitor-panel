@@ -47,6 +47,8 @@ Pin the panel over your work or a game. You can minimize Claude Code and Codex a
 
 Click a request in **Waiting on you** to open the original app. Turn on sound alerts to hear when a session needs you or finishes.
 
+If you skip a question in Codex and it stays on the panel, click **×** beside it. This hides just that question without sending a reply or approving anything.
+
 <p align="center">
   <img src="docs/session-layouts.png" width="676" alt="The same four sessions side by side in Cards with a question preview and Compact with status counts and recent activity.">
 </p>

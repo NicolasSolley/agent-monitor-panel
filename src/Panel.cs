@@ -136,8 +136,14 @@ partial class PanelWindow : Window {
         int selected=opt.Agent;
         try {
             bool showLimits=selected!=1 && reader.DefaultClaudeHome && opt.DesktopMeters && (opt.Has(3)||opt.Has(4));
-            var next=await System.Threading.Tasks.Task.Run(()=>reader.Fetch(selected));
+            var hidden=opt.HiddenQuestions;
+            var next=await System.Threading.Tasks.Task.Run(()=>reader.Fetch(selected,hidden));
             if(selected!=opt.Agent || !IsLoaded)return;
+            if(hidden!=opt.HiddenQuestions){
+                // A click during this read changed which request should be shown.
+                _=Dispatcher.BeginInvoke(new Action(Tick));
+                return;
+            }
             if(showLimits)usage.Merge(next,data);
             bool alert=false;
             int previousDismissals=opt.Dismissed.Count;
@@ -145,7 +151,7 @@ partial class PanelWindow : Window {
                 opt.Observe(row);
                 string k=row.agent+row.id;
                 string old;bool known=prior.TryGetValue(k,out old);
-                string status=row.blocked?row.state+"@"+row.at.ToString("R",CultureInfo.InvariantCulture):row.state;
+                string status=row.blocked?row.state+"@"+row.at.ToString("R",CultureInfo.InvariantCulture)+row.questionKey:row.state;
                 if(!known || old!=status) {
                     if(primed && (row.blocked || row.state=="yourTurn") && (known||MonitorData.Now-row.at<5))alert=true;
                     prior[k]=status;

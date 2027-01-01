@@ -12,6 +12,9 @@ using Obj = System.Collections.Generic.Dictionary<string,object>;
 
 internal sealed class Row {
     public string id="",host="",title="",state="idle",detail="",agent="claude",preview="";
+    // Present only for individually dismissible async questions in Codex.
+    public string questionKey="";
+    public bool canDismissQuestion=>agent=="codex" && state=="question" && questionKey.Length>0;
     public string source { get { return agent=="codex"?"Codex":"Claude"; } }
     public double at;
     public bool stopSummary;
@@ -33,7 +36,7 @@ internal sealed class Row {
         }
     } }
     public string color {get{return state=="error"?"#FF918A":blocked?"#FFBE72":state=="working"?"#89C4FF":state=="yourTurn"?"#7EDBB5":"#A7ABB6";}}
-    public string key {get{return String.Join("\n",agent,id,host,title,state,detail,preview,at.ToString(CultureInfo.InvariantCulture));}}
+    public string key {get{return String.Join("\n",agent,id,host,title,state,detail,preview,questionKey,at.ToString(CultureInfo.InvariantCulture));}}
 }
 
 internal partial class MonitorData {

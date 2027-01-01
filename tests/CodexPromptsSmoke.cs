@@ -128,5 +128,115 @@ internal static class CodexPromptsSmoke {
         Expect("input","a final hook can report a request without a question mark","Please confirm before I publish.");
         Hook("Needs approval");
         Expect("approval","a spaced approval status is recognized");
+        CheckQuestionDismissals(root);
+    }
+
+    static void CheckQuestionDismissals(string root){
+        var home=Path.Combine(root,"Codex skipped questions");
+        var local=Path.Combine(home,"local");
+        var start=DateTime.UtcNow.AddMinutes(-3);
+        var folder=Directory.CreateDirectory(Path.Combine(home,".codex","sessions",
+            start.ToString("yyyy/MM/dd",CultureInfo.InvariantCulture))).FullName;
+        string id=Guid.NewGuid().ToString(),other=Guid.NewGuid().ToString();
+        string log=Path.Combine(folder,"rollout-"+id+".jsonl");
+        var monitor=new MonitorData(home,local,true);
+        var options=new PanelOptions();
+        int n=0;
+        void Emit(object payload,string type="event_msg")=>File.AppendAllText(log,Json.Serialize(new{
+            type,timestamp=start.AddSeconds(++n).ToString("o"),payload
+        })+"\n");
+        void Ask(string call,params string[] titles){
+            Emit(new{type="function_call",call_id=call,name="request_user_input_async",
+                arguments=Json.Serialize(new{questions=titles.Select(title=>new{title})})},"response_item");
+            Emit(new{type="function_call_output",call_id=call,output=Json.Serialize(new{accepted=true})},"response_item");
+        }
+        void Reply(string call,int index){
+            string text="<send_user_message_question_reply>"+Json.Serialize(new[]{
+                new{questionItemId=Json.Serialize(new object[]{"request_user_input_async",call,index}),answer="OK"}
+            })+"</send_user_message_question_reply>";
+            Emit(new{type="message",role="user",content=new[]{new{type="input_text",text}}},"response_item");
+        }
+        Row Current(string session)=>monitor.Fetch(1,options.HiddenQuestions).rows.Single(r=>r.id==session);
+        void Verify(bool ok,string label){
+            if(!ok)throw new InvalidOperationException(label);
+            Console.WriteLine("PASS  Codex "+label);
+        }
+        Row Pending(string title){
+            var row=Current(id);
+            Verify(row.state=="question" && row.preview==title && !string.IsNullOrEmpty(row.questionKey),
+                "dismissible question is visible: "+title);
+            return row;
+        }
+
+        const string call="call_private_42",first="Keep the private draft?";
+        Emit(new{type="task_started"});
+        Ask(call,first);
+        Emit(new{type="user_message",message="Also update the test suite"});
+        Emit(new{type="exec_command_end",call_id="other_tool"});
+        Emit(new{type="task_complete",last_agent_message="Tests passed."});
+        // Same call, question index, text and time, but a different session.
+        File.Copy(log,Path.Combine(folder,"rollout-"+other+".jsonl"));
+        var question=Pending(first);
+        Verify(options.DismissQuestion(question) && !options.DismissQuestion(question) &&
+            options.HiddenQuestions.Count==1,"dismiss a skipped item only once");
+        Verify(Current(id).state=="yourTurn","dismissal after completion restores Done");
+        Verify(Current(other).state=="question" && Current(other).questionKey!=question.questionKey,
+            "an identical request in another session stays open");
+        Verify(options.Save(local),"save the local question dismissal");
+        var saved=File.ReadAllText(Path.Combine(local,"panel-settings.json"));
+        Verify(!saved.Contains(call) && !saved.Contains(first),"persist neither the raw call ID nor the question text");
+        options=PanelOptions.Load(local);
+        monitor=new MonitorData(home,local,true);
+        Verify(Current(id).state=="yourTurn" && Current(other).state=="question",
+            "restart respects the local dismissal and keeps the other session visible");
+        Verify(monitor.Fetch(1).rows.Single(r=>r.id==id).preview==first,
+            "a local dismissal does not answer the original Codex question");
+
+        Emit(new{type="task_started"});
+        Ask("later",first);
+        var later=Pending(first);
+        Ask("next","Add another test?");
+        Verify(later.questionKey!=question.questionKey && options.DismissQuestion(later),
+            "a later call with the same text is independently dismissible");
+        var next=Pending("Add another test?");
+        Emit(new{type="exec_approval_request",call_id="command"});
+        Verify(Current(id).state=="approval","an approval takes priority over an earlier optional question");
+        Verify(options.DismissQuestion(next),"dismiss a question without discarding a concurrent approval");
+        var approval=Current(id);
+        Verify(approval.state=="approval" && string.IsNullOrEmpty(approval.questionKey) &&
+            !options.DismissQuestion(approval),"an approval cannot be dismissed as a skipped question");
+        Emit(new{type="exec_approval_response",call_id="command"});
+        Verify(Current(id).state=="working","after approval the hidden questions stay hidden");
+        Emit(new{type="request_user_input",call_id="sync",question="Pick a size"});
+        var sync=Current(id);
+        Verify(sync.state=="question" && string.IsNullOrEmpty(sync.questionKey) &&
+            !options.DismissQuestion(sync),"synchronous questions cannot be dismissed");
+        Emit(new{type="request_user_input_response",call_id="sync"});
+
+        Ask("batch","First choice?","Second choice?");
+        var one=Pending("First choice?");
+        Verify(options.DismissQuestion(one),"dismiss one item in a multi-question call");
+        var two=Pending("Second choice?");
+        Verify(one.questionKey!=two.questionKey && options.DismissQuestion(two) && Current(id).state=="working",
+            "dismiss the second item separately and restore the running session");
+        Ask("answers","Which version?","Which language?");
+        Reply("answers",0);
+        Reply("answers",0);
+        Pending("Which language?");
+        int hidden=options.HiddenQuestions.Count;
+        Reply("answers",1);
+        Verify(Current(id).state=="working" && options.HiddenQuestions.Count==hidden,
+            "real replies resolve only their own index and need no local dismissals");
+        monitor=new MonitorData(home,local,true);
+        Verify(Current(id).state=="working","replaying the rollout keeps answered and hidden items resolved");
+        Ask("optional","Show a preview?");
+        Emit(new{type="request_user_input",call_id="blocking",question="Which path?"});
+        Verify(Current(id).preview=="Which path?" && !Current(id).canDismissQuestion,
+            "a blocking question takes priority over a dismissible one");
+        Emit(new{type="request_user_input_response",call_id="blocking"});
+        Pending("Show a preview?");
+        Emit(new{type="exec_approval_request",call_id="protect"});
+        Ask("large",Enumerable.Range(0,32).Select(i=>"Choice "+i+"?").ToArray());
+        Verify(Current(id).state=="approval","a large batch cannot push out an approval");
     }
 }

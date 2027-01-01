@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Security.Cryptography;
 using System.Collections.Generic;
 using Obj=System.Collections.Generic.Dictionary<string,object>;
 
@@ -10,6 +11,7 @@ internal partial class MonitorData {
     // Keep only small, outstanding requests in memory, separately from the latest activity.
     sealed class CodexPrompt {
         public string call="",turn="";
+        public int index;
         public bool deferred,prose;
         public Row row;
     }
@@ -84,28 +86,42 @@ internal partial class MonitorData {
         };
         if(state==null)return;
         var args=Child(p,"arguments")??PanelJson.Decode(Text(p,"arguments"))??p;
-        string preview="";
-        if(args.TryGetValue("questions",out var q)&&q is object[] items && items.FirstOrDefault() is Obj first){
-            preview=Text(first,"title");
-            if(preview=="")preview=Text(first,"question");
-        }
-        if(preview=="")preview=Text(args,state=="approval"?"reason":"question");
         string key=CallId(p);
         bool deferred=kind=="request_user_input_async";
-        var prior=run.prompts.Find(x=>!x.prose && x.call==key && (key!=""||x.row.state==state));
-        if(prior!=null){
-            prior.deferred|=deferred;
-            if(prior.row.preview=="")prior.row.preview=Clean(preview);
-            return;
+        var items=args.GetValueOrDefault("questions") as object[];
+        int count=deferred && key!="" && items is {Length:>0}?Math.Min(items.Length,32):1;
+        for(int index=0;index<count;index++){
+            var item=items is {Length:>0}?items[index] as Obj:null;
+            string preview=Text(item,"title");
+            if(preview=="")preview=Text(item,"question");
+            if(preview=="")preview=Text(args,state=="approval"?"reason":"question");
+            preview=Clean(preview);
+            var prior=run.prompts.Find(x=>!x.prose && x.call==key && x.index==index && x.row.state==state);
+            if(prior!=null){
+                if(prior.row.preview=="")prior.row.preview=preview;
+                if(!deferred || prior.deferred)continue;
+                prior.deferred=true;
+            }else{
+                // A tool can restate a prose request. Keep one copy.
+                if(preview!="")run.prompts.RemoveAll(x=>x.prose && x.row.preview==preview);
+                if(run.prompts.Count>=32){
+                    // A large question set cannot evict a pending approval.
+                    int oldest=run.prompts.FindIndex(x=>x.row.state!="approval");
+                    if(oldest<0 && state!="approval")break;
+                    run.prompts.RemoveAt(Math.Max(0,oldest));
+                }
+                prior=new CodexPrompt{call=key,index=index,turn=Text(p,"turn_id"),deferred=deferred,
+                    row=CodexRow(id,state,at,preview)};
+                run.prompts.Add(prior);
+                run.activity=CodexRow(id,"working",at);
+            }
+            if(deferred && key!=""){
+                // Skip can be local to Desktop. Scope a panel-only dismissal
+                // to this question, never to the wording or the whole session.
+                string token=FormattableString.Invariant($"{id}\n{key}\n{index}\n{prior.row.at:R}");
+                prior.row.questionKey=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+            }
         }
-        // A tool can restate an earlier prose request. Keep only the one
-        // whose matching response we can observe.
-        preview=Clean(preview);
-        if(preview!="")run.prompts.RemoveAll(x=>x.prose && x.row.preview==preview);
-        if(run.prompts.Count==32)run.prompts.RemoveAt(0);
-        run.prompts.Add(new CodexPrompt{call=key,turn=Text(p,"turn_id"),deferred=deferred,
-            row=CodexRow(id,state,at,preview)});
-        run.activity=CodexRow(id,"working",at);
     }
     static string CodexText(Obj p){
         if(p!=null&&p.TryGetValue("content",out var content)&&content is object[] parts)
@@ -126,7 +142,10 @@ internal partial class MonitorData {
             foreach(var reply in JsonArray(message[open.Length..^close.Length]).OfType<Obj>()){
                 // questionItemId encodes the tool, its exact call ID, and a question index.
                 var fields=JsonArray(Text(reply,"questionItemId"));
-                if(fields.Length>=2 && fields[1] is string call && call!="")
+                if(fields.Length<2 || fields[1] is not string call || call=="")continue;
+                if(fields.Length>=3 && fields[2] is int index)
+                    removed+=run.prompts.RemoveAll(x=>x.call==call&&x.index==index&&x.row.state=="question");
+                else if(fields.Length==2)
                     removed+=run.prompts.RemoveAll(x=>x.call==call&&x.row.state=="question");
             }
             if(removed==0)return;
