@@ -818,6 +818,121 @@ internal static class ProfileSmoke {
         Check(reader.Fetch(0).rows.Single().state == "yourTurn", "A final reply and completed hook mark the turn done");
     }
 
+    static void CheckManualStop(string home) {
+        string local = Path.Combine(home, "local");
+        string root = Path.Combine(home, ".claude");
+        string log = Claude(root, "Desktop monitor");
+        var reader = new MonitorData(home, local, true);
+        Row Get() => reader.Fetch(0).rows.Single();
+        string At(int t) => Start.AddSeconds(t).ToString("o");
+        void LaunchMonitor(string taskId, int t) {
+            Append(log, new {
+                sessionId = ThreadId, timestamp = At(t), type = "user",
+                toolUseResult = new { taskId, timeoutMs = 1800000, persistent = false }
+            });
+        }
+        void Finish(int t, string text = "The report is ready.") {
+            Append(log, new {
+                sessionId = ThreadId, timestamp = At(t), type = "assistant",
+                message = new { role = "assistant", stop_reason = "end_turn", content = new[] { new { type = "text", text } } }
+            });
+            Hook(local, "working", t + 1);
+            Append(log, new {
+                sessionId = ThreadId, timestamp = Start.AddSeconds(t + 1).AddMilliseconds(22).ToString("o"),
+                type = "system", subtype = "stop_hook_summary", preventedContinuation = false
+            });
+            Put(Path.Combine(root, "sessions", "42.json"), new {
+                sessionId = ThreadId, entrypoint = "claude-desktop", kind = "interactive",
+                status = "idle", statusUpdatedAt = (Epoch + t + 2) * 1000
+            });
+        }
+        void Stop(string job, int t) {
+            Append(log, new {
+                sessionId = ThreadId, timestamp = At(t), type = "queue-operation", operation = "enqueue",
+                stoppedTaskId = job,
+                content = $"<task-notification>\n<task-id>{job}</task-id>\n<status>killed</status>\n</task-notification>"
+            });
+        }
+        void Resume(int t) {
+            Append(log, new {
+                sessionId = ThreadId, timestamp = At(t), type = "user", promptSource = "human",
+                message = new { content = "Continue" }
+            });
+        }
+
+        // A long session can leave the launch outside the transcript window.
+        Finish(1);
+        Check(Get().state == "working", "An idle desktop alone cannot dismiss the working hook");
+        Stop("job_1", 4);
+        var row = Get();
+        Check(row.state == "yourTurn" && row.detail == "", "A manual stop after the answer finishes even without launch history");
+        reader = new MonitorData(home, local, true);
+        Check(Get().state == "yourTurn", "Reopening the panel keeps the manually stopped session done");
+        Resume(5);
+        Check(Get().state == "working", "A new user prompt resumes work after a manual stop");
+
+        LaunchMonitor("watch_a", 6);
+        LaunchMonitor("watch_b", 7);
+        Finish(8);
+        row = Get();
+        Check(row.state == "working" && row.detail.Contains("2 background"), "Both Monitor launches count as background work");
+        Stop("watch_a", 11);
+        row = Get();
+        Check(row.state == "working" && row.detail.Contains("1 background"), "Stopping one monitor keeps the other running");
+        Stop("watch_b", 12);
+        Check(Get().state == "yourTurn", "Stopping the last monitor restores the completed answer");
+
+        LaunchMonitor("expires", 13);
+        Finish(14);
+        Append(log, new {
+            sessionId = ThreadId, timestamp = At(17), type = "queue-operation", operation = "enqueue",
+            content = "<task-notification>\n<task-id>expires</task-id>\n<summary>Monitor</summary>\n" +
+                      "<event>[Monitor expired after 30m with no events ...]</event>\n</task-notification>"
+        });
+        row = Get();
+        Check(row.state == "working" && row.detail == "", "Ordinary expiry removes the monitor while Claude prepares a reply");
+        EndTurn(log, 18);
+        Check(Get().state == "yourTurn", "A reply after expiry completes the session");
+
+        LaunchMonitor("question", 19);
+        Finish(20, "Should I send the report?");
+        Stop("question", 23);
+        Check(Get().state == "question", "Stopping a monitor leaves a pending question visible");
+        Resume(24);
+        LaunchMonitor("approval", 25);
+        Finish(26);
+        Hook(local, "approval", 29);
+        Stop("approval", 30);
+        Check(Get().state == "approval", "Stopping a monitor preserves an unanswered approval");
+
+        LaunchMonitor("old", 31);
+        Finish(32);
+        Resume(35);
+        Stop("old", 36);
+        Check(Get().state == "working", "A delayed manual stop cannot end a newer foreground turn");
+
+        LaunchMonitor("watch", 37);
+        Finish(38);
+        Append(log, new {
+            sessionId = ThreadId, timestamp = At(41), type = "queue-operation", operation = "enqueue",
+            content = "<task-notification><task-id>watch</task-id><event>File changed</event></task-notification>"
+        });
+        Check(Get().detail.Contains("1 background"), "An ordinary event leaves the monitor active");
+        Hook(local, "working", 40);
+        Stop("watch", 42);
+        Check(Get().state == "working", "A newer working hook is not a stale Stop hook");
+
+        Append(log, new {
+            sessionId = ThreadId, timestamp = At(43), type = "user", toolUseResult = new { backgroundTaskId = "shell" }
+        });
+        LaunchMonitor("second", 44);
+        Finish(45);
+        Stop("second", 48);
+        Check(Get().detail.Contains("1 background"), "Stopping a monitor cannot end a separate shell command");
+        Stop("shell", 49);
+        Check(Get().state == "yourTurn", "Manually stopping the last shell command also restores Done");
+    }
+
     static void Run(string root) {
         string one = Path.Combine(root, "First profile");
         string two = Path.Combine(root, "Other \u03a9 profile");
@@ -985,6 +1100,7 @@ internal static class ProfileSmoke {
         CheckBackground(Path.Combine(root, "Two jobs"), 2);
         CheckBackground(Path.Combine(root, "Missing job history"), 0);
         CheckBackground(Path.Combine(root, "Approval during job"), 1);
+        CheckManualStop(Path.Combine(root, "Manual monitor stops"));
     }
 
     [STAThread]

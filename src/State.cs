@@ -54,6 +54,7 @@ internal partial class MonitorData {
         public Row data;
         public readonly Dictionary<string,Row> prompts=new Dictionary<string,Row>();
         public double searched,lastJobNotice;
+        public bool manuallyStopped;
         public readonly Dictionary<string,double> jobs=new Dictionary<string,double>();
     }
     // Resolve each provider in the caller's Windows profile. An unsupported
@@ -170,14 +171,26 @@ internal partial class MonitorData {
     }
     // Task IDs are scoped to one session. Only structured launch records and
     // queued completion notices change the set, never text in an assistant reply.
-    static bool JobNotice(Obj e,out string job) {
-        job="";
+    static bool JobNotice(Obj e,Tail tail) {
         if(Text(e,"type")!="queue-operation" || Text(e,"operation")!="enqueue")return false;
         string notice=Text(e,"content").TrimStart();
         if(!notice.StartsWith("<task-notification>",StringComparison.Ordinal))return false;
         var m=Regex.Match(notice,@"<task-id>([a-zA-Z0-9_-]{1,128})</task-id>");
-        if(!m.Success || !Regex.IsMatch(notice,@"<status>(completed|failed|killed|stopped|cancelled|canceled|terminated)</status>"))return false;
-        job=m.Groups[1].Value;
+        if(!m.Success)return false;
+        string job=m.Groups[1].Value;
+        var terminal=Regex.Match(notice,@"<status>(completed|failed|killed|stopped|cancelled|canceled|terminated)</status>");
+        // Monitor expiry is an event without a status. Ordinary watch output
+        // also has an event field and must leave the monitor running.
+        if(!terminal.Success && !(tail.jobs.ContainsKey(job) &&
+            notice.Contains("<event>[Monitor expired after ",StringComparison.Ordinal)))return false;
+        double at=Seconds(Text(e,"timestamp"));
+        if(at<=0 || tail.jobs.TryGetValue(job,out var launch) && launch>at)return false;
+        tail.jobs.Remove(job);
+        if(at>=tail.lastJobNotice){
+            tail.lastJobNotice=at;
+            tail.manuallyStopped=Text(e,"stoppedTaskId")==job &&
+                terminal.Groups[1].Value is "killed" or "stopped" or "cancelled" or "canceled" or "terminated";
+        }
         return true;
     }
     static void TrackUpdates(FileStream f,string id,Tail t) {
@@ -185,7 +198,7 @@ internal partial class MonitorData {
         if(end<t.len) {
             t.jobs.Clear();t.prompts.Clear();
             t.jobOffset=0;
-            t.lastJobNotice=0;
+            t.lastJobNotice=0;t.manuallyStopped=false;
         }
         // Recover recent launches on startup without loading a multi-GB project.
         // Subsequent polls read just the append, even after launches leave the tail.
@@ -205,23 +218,21 @@ internal partial class MonitorData {
             if(cut){cut=false;continue;}
             if(length<20 || length>1048576)continue;
             string line=Encoding.UTF8.GetString(data,pos,length);
-            if(!line.Contains("\"backgroundTaskId\"") && !line.Contains("async_launched") &&
+            if(!line.Contains("\"backgroundTaskId\"") && !line.Contains("async_launched") && !line.Contains("\"taskId\"") &&
                !line.Contains("\"queue-operation\"") && !line.Contains("\"end_turn\"") &&
                !line.Contains("\"stop_sequence\"") && !line.Contains("\"AskUserQuestion\"") &&
                !line.Contains("\"ExitPlanMode\"") && !(t.prompts.Count>0 && line.Contains("\"user\"")))continue;
             var e=PanelJson.Decode(line);
             if(Text(e,"sessionId")!=id || Text(e,"isSidechain")=="True")continue;
-            string job;
             TrackClaudePrompt(t,e);
-            if(JobNotice(e,out job)){
-                t.jobs.Remove(job);
-                t.lastJobNotice=Math.Max(t.lastJobNotice,Seconds(Text(e,"timestamp")));
-                continue;
-            }
+            if(JobNotice(e,t))continue;
             if(Text(e,"type")!="user")continue;
             var result=Child(e,"toolUseResult");
-            job=Text(result,"backgroundTaskId");
+            string job=Text(result,"backgroundTaskId");
             if(job=="" && Text(result,"status")=="async_launched")job=Text(result,"agentId");
+            // Desktop's Monitor tool returns a different shape from a shell job.
+            if(job=="" && result?.GetValueOrDefault("persistent") is bool && result.ContainsKey("timeoutMs"))
+                job=Text(result,"taskId");
             double at=Seconds(Text(e,"timestamp"));
             if(Valid(job) && at>0)t.jobs[job]=at;
         }
@@ -300,7 +311,7 @@ internal partial class MonitorData {
         try {
             if(t.path==null || !File.Exists(t.path)){
                 if(now-t.searched<8)return null;
-                t.searched=now;t.data=null;t.len=0;t.path=null;t.jobs.Clear();t.prompts.Clear();t.jobOffset=0;t.lastJobNotice=0;
+                t.searched=now;t.data=null;t.len=0;t.path=null;t.jobs.Clear();t.prompts.Clear();t.jobOffset=0;t.lastJobNotice=0;t.manuallyStopped=false;
                 string root=Path.Combine(claude,"projects");
                 foreach(var dir in Directory.GetDirectories(root)) {
                     string path=Path.Combine(dir,id+".jsonl");
@@ -368,8 +379,14 @@ internal partial class MonitorData {
             var tail=cache[id];
             ApplyClaudePrompt(r,tail,prompted);
             int active=tail.jobs.Values.Count(at=>now-at<86400);
+            bool finishedByStop=false;
             if(tail.lastJobNotice>r.at && !r.blocked && r.state!="interrupted") {
-                r.state="working";r.at=tail.lastJobNotice;r.preview="";r.detail="";
+                // Normal completions wake Claude for a follow-up. A manual stop
+                // can leave the previous Working hook in place with no new turn.
+                finishedByStop=tail.manuallyStopped && active==0 && (r.state=="yourTurn" ||
+                    last?.state=="yourTurn" && last.at>=prompted && last.at>=r.at);
+                r.state=finishedByStop?"yourTurn":"working";
+                r.at=tail.lastJobNotice;r.preview="";r.detail="";
             }
             if(active>0 && !r.blocked && r.state!="interrupted") {
                 r.state="working";r.preview="";
@@ -377,7 +394,7 @@ internal partial class MonitorData {
             }
             // Don't fire a completion sound between an end_turn and the Stop
             // hook or metadata for the continuation of the same job.
-            if(r.state=="yourTurn" && now-r.at<1.5) {
+            if(r.state=="yourTurn" && now-r.at<1.5 && !finishedByStop) {
                 r.state="working";r.preview="";r.detail="";
             }
             live[id]=r;
