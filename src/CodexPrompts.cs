@@ -20,15 +20,20 @@ internal partial class MonitorData {
         using var stream=Open(path);
         long start=Math.Max(run.offset,end-2*1024*1024);
         bool cut=start>run.offset;
+        if(cut&&!run.background)run.reviews.Gap(path,start);
         stream.Position=start;
         byte[] data=new byte[end-start];
         int count=stream.ReadAtLeast(data,data.Length,false);
         for(int pos=0;pos<count;){
             int next=Array.IndexOf(data,(byte)'\n',pos,count-pos);
             int size=(next<0?count:next)-pos;
-            var e=cut||size<20||size>180000||
-                (run.background && data.AsSpan(pos,size).IndexOf("\"token_count\""u8)<0)
-                ?null:CodexRecord(data.AsSpan(pos,size));
+            Obj e=null;
+            if(!cut && size>=20){
+                if(size>180000){
+                    if(!run.background)e=LargeToolResult(data.AsMemory(pos,size));
+                }else if(!run.background || data.AsSpan(pos,size).IndexOf("\"token_count\""u8)>=0)
+                    e=CodexRecord(data.AsSpan(pos,size));
+            }
             if(next<0&&e==null)break;
             cut=false;
             pos=next<0?count:next+1;
@@ -36,11 +41,27 @@ internal partial class MonitorData {
             if(e!=null)yield return e;
         }
     }
+    // A Computer Use result can include a large screenshot. Validate the
+    // envelope without turning the image or other tool output into strings.
+    static Obj LargeToolResult(ReadOnlyMemory<byte> line){
+        if(line.Span[..512].IndexOf("\"function_call_output\""u8)<0)return null;
+        try{
+            using var doc=System.Text.Json.JsonDocument.Parse(line);
+            var root=doc.RootElement;
+            if(root.GetProperty("type").GetString()!="response_item")return null;
+            var p=root.GetProperty("payload");
+            if(p.GetProperty("type").GetString()!="function_call_output")return null;
+            var call=p.GetProperty("call_id").GetString();
+            if(call is not {Length:>0 and <=256})return null;
+            return new Obj{{"type","response_item"},{"timestamp",root.GetProperty("timestamp").GetString()},
+                {"payload",new Obj{{"type","function_call_output"},{"call_id",call}}}};
+        }catch(Exception ex) when(ex is System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException){return null;}
+    }
     static Obj CodexRecord(ReadOnlySpan<byte> bytes){
         if(bytes.IndexOf("\"event_msg\""u8)<0 && (bytes.IndexOf("\"response_item\""u8)<0 ||
             (bytes.IndexOf("\"message\""u8)<0 && bytes.IndexOf("\"function_call_output\""u8)<0 &&
              bytes.IndexOf("\"request_user_input\""u8)<0 && bytes.IndexOf("\"request_user_input_async\""u8)<0 &&
-             bytes.IndexOf("\"request_permissions\""u8)<0)))return null;
+             bytes.IndexOf("\"request_permissions\""u8)<0 && bytes.IndexOf("\"mcp__"u8)<0)))return null;
         var e=PanelJson.Decode(Encoding.UTF8.GetString(bytes));
         return Text(e,"type") is "event_msg" or "response_item"?e:null;
     }
@@ -125,10 +146,16 @@ internal partial class MonitorData {
             row=CodexRow(id,request.state,at,request.preview)});
     }
     static void CodexResponse(Run run,string id,Obj p,string kind,double at){
-        if(kind=="function_call")AskCodex(run,id,p,Text(p,"name"),at);
+        if(kind=="function_call"){
+            string name=Text(p,"name"),ns=Text(p,"namespace");
+            if(ns.StartsWith("mcp__",StringComparison.Ordinal) || name.StartsWith("mcp__",StringComparison.Ordinal))
+                run.reviews.Begin(CallId(p),at,ns=="mcp__cua_repl" || name.StartsWith("mcp__cua_repl__",StringComparison.Ordinal));
+            AskCodex(run,id,p,name,at);
+        }
         else if(kind=="function_call_output"){
             // An async output acknowledges delivery, not a decision from the user.
             string key=CallId(p);
+            run.reviews.Returned(key,at);
             if(key!=""&&run.prompts.RemoveAll(x=>!x.deferred&&x.call==key)>0)
                 run.activity=CodexRow(id,"working",at);
         }else if(kind=="message"){
@@ -171,13 +198,16 @@ internal partial class MonitorData {
                 run.activity=CodexRow(id,"working",at);
                 break;
             case "task_started":case "turn_started":
+                run.reviews.TurnBoundary(at,started:true);
                 run.activity=CodexRow(id,"working",at);break;
             case "task_complete":case "turn_complete":
+                run.reviews.TurnBoundary(at,started:false);
                 run.prompts.RemoveAll(x=>!x.deferred && (turn==""||x.turn==""||x.turn==turn));
                 run.activity=CodexRow(id,"yourTurn",at);
                 CodexFinal(run,id,Text(p,"last_agent_message"),at);
                 break;
             case "turn_aborted":case "task_aborted":case "turn_cancelled":case "turn_canceled":
+                run.reviews.TurnBoundary(at,started:false);
                 run.prompts.RemoveAll(x=>turn==""||x.turn==""||x.turn==turn);
                 run.activity=CodexRow(id,"interrupted",at);break;
             case "error":

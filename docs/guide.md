@@ -63,9 +63,9 @@ The helper backs up the existing configuration before adding hooks to `%USERPROF
 
 Each session appears once. Requests surface even if you only added usage widgets. Active rows keep their order as replies arrive. A blue arc rotates while the agent works, unless Windows animations are off. A question stays visible even if a background command finishes. Turn on **Question and reply previews** for a short excerpt when available.
 
-The panel checks local data about once a second. New logs can take several seconds to appear. On restart, it reads up to 16 MiB of each active Claude transcript and 2 MiB of each recent Codex session. It can miss older requests and interrupted writes.
+The panel checks local data about once a second. New logs can take several seconds to appear. On restart, it reads up to 16 MiB of each active Claude transcript and 2 MiB of each recent Codex session. For an unresolved Codex alert, it can look back up to 64 MiB further to check whether the turn ended.
 
-For a default Codex profile, the panel also checks recent local desktop logs for pending approvals, including Computer Use. It matches requests to replies by app instance, method and request ID. A prompt stays in **Waiting on you** while other work continues. If the desktop app omits these events, the panel can miss a prompt.
+For a default Codex profile, the panel checks local desktop logs for approvals, including Computer Use. A prompt stays in **Waiting on you** while other work continues. The panel matches replies by app instance, method and request ID. If a reply is missing, a matching Computer Use result or the end of that turn can clear the alert. Missing or incomplete logs can still cause delayed or missed alerts. Answer prompts in Codex.
 
 Both readers prioritize explicit requests from the agent. They also check the end of a final reply for questions, short lists of choices and common English requests like “Please confirm.” An ordinary reply clears an inferred request. When a tool supplies a request ID, the panel uses it to match the response.
 

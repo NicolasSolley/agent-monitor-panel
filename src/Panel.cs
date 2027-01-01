@@ -38,7 +38,7 @@ partial class PanelWindow : Window {
     readonly List<Row> recent=new List<Row>();
     readonly Dictionary<string,string> prior=new Dictionary<string,string>();
     bool primed;
-    string Backdrop {get{return Light?AccentPalette.LightBackground:"#232326";}}
+    string Backdrop {get{return Light?AccentPalette.LightBackground:AccentPalette.DarkBackground;}}
     string Outline {get{return Light?"#A9B5C3":"#505057";}}
     string Fg {get{return Light?"#202936":"#F1F1F3";}}
     string Muted {get{return Light?"#505D6E":"#A9A9B3";}}

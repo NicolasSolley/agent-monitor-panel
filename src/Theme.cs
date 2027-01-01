@@ -12,6 +12,16 @@ using Forms=System.Windows.Forms;
 // remain independent so a change to the accent never changes their meaning.
 internal sealed class AccentPalette {
     public const string LightBackground="#E5E9EF";
+    public const string DarkBackground="#1B1F29";
+    public static LinearGradientBrush GlassBackground(bool light){
+        if(light)return new LinearGradientBrush(Color.FromArgb(224,251,252,255),Color.FromArgb(213,230,236,244),90);
+        // Use the solid theme's RGB at both ends. Only the opacity varies over the live blur.
+        var top=(Color)ColorConverter.ConvertFromString(DarkBackground);
+        var bottom=top;
+        top.A=202;
+        bottom.A=210;
+        return new LinearGradientBrush(top,bottom,90);
+    }
     public readonly string Ink,Soft,OnSoft,Edge,Fill,OnFill,Hover;
     public readonly bool Outline;
     static string Hex(Color c){return String.Format("#{0:X2}{1:X2}{2:X2}",c.R,c.G,c.B);}

@@ -69,9 +69,7 @@ partial class PanelWindow {
             frame.BorderBrush=panel.opt.HideWindowBorders?Brushes.Transparent:
                 Paint(!Available?panel.Outline:light?"#C0FFFFFF":"#62FFFFFF");
             if(!Available){frame.Background=Paint(panel.Backdrop);return;}
-            frame.Background=light
-                ? new LinearGradientBrush(Color.FromArgb(224,251,252,255),Color.FromArgb(213,230,236,244),90)
-                : new LinearGradientBrush(Color.FromArgb(202,23,24,31),Color.FromArgb(210,20,21,27),90);
+            frame.Background=AccentPalette.GlassBackground(light);
         }
     }
 }

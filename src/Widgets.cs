@@ -320,6 +320,7 @@ internal partial class MonitorData {
     }
     class Run {
         public Row activity;
+        public readonly ReviewHistory reviews=new();
         public readonly List<CodexPrompt> prompts=new List<CodexPrompt>();
         public Row current=>prompts.Count==0?activity:(prompts.Find(x=>!x.prose)??prompts[0]).row;
         public bool background;
@@ -419,6 +420,7 @@ internal partial class MonitorData {
     }
     void Codex(Board b,Account account,double now) {
         var byId=new Dictionary<string,Row>();
+        var foreground=new Dictionary<string,ReviewHistory>();
         Discover(now);
         foreach(var path in recentFiles) {
             string file=Path.GetFileNameWithoutExtension(path);
@@ -429,6 +431,7 @@ internal partial class MonitorData {
             try {r=LoadRun(path,id);}catch(IOException){continue;}catch(UnauthorizedAccessException){continue;}
             foreach(var m in r.meters)account.Add(m.percent,m.minutes,m.reset,m.at);
             if(r.background)continue;
+            foreground[id]=r.reviews;
             if(r.tokens!=null && (account.tokens==null || r.tokens.at>account.tokens.at))account.tokens=r.tokens;
             r.prompts.RemoveAll(x=>now-x.row.at>=86400);
             if(r.current!=null && now-r.current.at<(r.current.blocked?86400:r.current.state=="working"?14400:21600)){
@@ -442,6 +445,7 @@ internal partial class MonitorData {
             var (state,preview)=HookStatus(o);
             var r=new Row{id=id,agent="codex",state=state,preview=preview,at=Num(o,"updated"),title=Clean(Text(o,"title"))};
             if(now-r.at>(r.blocked?86400:21600)) continue;
+            if(r.state=="approval" && foreground.TryGetValue(id,out var history) && history.PastTurn(r.at))continue;
             if(r.title=="")r.title=titles.ContainsKey(id)?titles[id]:Project(o);
             Row existing;
             if(byId.TryGetValue(id,out existing)){
@@ -452,7 +456,7 @@ internal partial class MonitorData {
             }
             byId[id]=r;
         }
-        DesktopReviews(byId,now);
+        DesktopReviews(byId,foreground,now);
         b.rows.AddRange(byId.Values);
     }
     public Board Fetch(int selected) {

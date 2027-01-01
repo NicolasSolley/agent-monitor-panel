@@ -19,6 +19,87 @@ internal partial class MonitorData {
     readonly Dictionary<string,long> desktopOffsets=new(StringComparer.OrdinalIgnoreCase);
     double nextDesktopScan;
 
+    // Electron may omit the response line. A blocking desktop prompt cannot
+    // outlive its foreground turn, even if ordinary activity later changes.
+    sealed class ReviewHistory {
+        double startedAt,endedAt;
+        string path;
+        long gap;
+        public void Gap(string file,long offset){path=file;gap=offset;calls.Clear();}
+        public bool PastTurn(double at){
+            if(gap>0 && at>endedAt && at>=startedAt){
+                try {RecoverBoundary();gap=0;}
+                catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+            return at<=endedAt || at<startedAt;
+        }
+        public void TurnBoundary(double at,bool started){
+            if(started)startedAt=Math.Max(startedAt,at);
+            else endedAt=Math.Max(endedAt,at);
+            gap=0;
+            calls.Clear();
+        }
+
+        // A screenshot-heavy turn can push the last boundary outside the 2 MiB
+        // tail. Only backfill for an outstanding request, once per skipped range.
+        void RecoverBoundary(){
+            using var stream=Open(path);
+            long end=Math.Min(stream.Length,gap+180000),limit=Math.Max(0,gap-64L*1024*1024);
+            byte[] block=new byte[512*1024];
+            while(end>limit){
+                long start=Math.Max(limit,end-block.Length);
+                stream.Position=start;
+                int n=stream.ReadAtLeast(block,(int)(end-start),false);
+                var page=block.AsSpan(0,n);
+                int stop=page.LastIndexOf((byte)'\n');
+                while(stop>0){
+                    int first=page[..stop].LastIndexOf((byte)'\n')+1;
+                    if(first==0&&start>0)break;
+                    var line=page[first..stop];
+                    if(line.Length<=180000 && line.IndexOf("\"event_msg\""u8)>=0 &&
+                       (line.IndexOf("\"task_"u8)>=0 || line.IndexOf("\"turn_"u8)>=0)){
+                        var e=CodexRecord(line);
+                        var type=Text(Child(e,"payload"),"type");
+                        double t=Seconds(Text(e,"timestamp"));
+                        if(t>0 && Text(e,"type")=="event_msg"){
+                            if(type is "task_started" or "turn_started"){startedAt=Math.Max(startedAt,t);return;}
+                            if(type is "task_complete" or "turn_complete" or "turn_aborted" or "task_aborted" or "turn_cancelled" or "turn_canceled"){
+                                endedAt=Math.Max(endedAt,t);return;
+                            }
+                        }
+                    }
+                    stop=first-1;
+                }
+                // Re-read a split record on the previous page. Skip over long blobs.
+                end=start+Math.Clamp(stop+1,0,180000);
+                if(start==limit)break;
+            }
+        }
+
+        // Desktop IDs and rollout call IDs are different. Only use a returned
+        // Computer Use call when it was the sole MCP call at prompt time.
+        sealed record Call(string id,double start,bool computerUse,double end=0);
+        readonly List<Call> calls=new();
+        public void Begin(string id,double at,bool computerUse){
+            if(calls.Count==64)calls.RemoveAt(0);
+            calls.Add(new Call(id,at,computerUse));
+        }
+        public void Returned(string id,double at){
+            if(id=="" || calls.Count==0)return;
+            int i=calls.FindLastIndex(c=>c.id==id && c.end==0);
+            if(i>=0)calls[i]=calls[i] with {end=at};
+        }
+        public bool ComputerUseReturned(double at){
+            Call match=null;
+            foreach(var call in calls){
+                if(call.start>at || call.end!=0 && call.end<at)continue;
+                if(match!=null)return false;
+                match=call;
+            }
+            return match is {computerUse:true,end:>0} && at-match.start<=2;
+        }
+    }
+
     IEnumerable<string> DesktopLogRoots() {
         yield return Path.Combine(local,"Codex","Logs");
         string[] packages;
@@ -82,7 +163,7 @@ internal partial class MonitorData {
         desktopOffsets[path]=start+pos;
     }
 
-    void DesktopReviews(Dictionary<string,Row> rows,double now) {
+    void DesktopReviews(Dictionary<string,Row> rows,Dictionary<string,ReviewHistory> foreground,double now) {
         if(!DefaultCodexHome)return;
         if(now>=nextDesktopScan){
             nextDesktopScan=now+8;
@@ -102,7 +183,13 @@ internal partial class MonitorData {
             catch(IOException){}catch(UnauthorizedAccessException){}
         }
         foreach(var key in reviews.Where(kv=>kv.Value.at<now-21600).Select(kv=>kv.Key).ToArray())reviews.Remove(key);
-        foreach(var review in reviews.Values.Where(x=>x.thread!="").OrderBy(x=>x.at)){
+        foreach(var (key,review) in reviews.Where(x=>x.Value.thread!="").OrderBy(x=>x.Value.at).ToArray()){
+            if(foreground.TryGetValue(review.thread,out var history) &&
+               (history.PastTurn(review.at) || key.method=="mcpServer/elicitation/request" && history.ComputerUseReturned(review.at))){
+                // Keep the marker so rereading an old log cannot resurrect it.
+                reviews[key]=review with {thread=""};
+                continue;
+            }
             if(!fixture&&!Alive(review.pid))continue;
             if(!rows.TryGetValue(review.thread,out var source) && !titles.ContainsKey(review.thread))continue;
             if(source!=null && (source.state=="approval" || source.state=="interrupted" && source.at>=review.at))continue;
